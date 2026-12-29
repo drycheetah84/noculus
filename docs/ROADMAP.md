@@ -34,6 +34,13 @@ Status legend: `[x]` done, `[~]` partial/stub, `[ ]` todo.
 - [ ] Friends/presence/social platform handlers (for private network)
 - [ ] Store/PackageInstaller signature expectations analysis + integration with private-signed system key set
 
+## Checkpoint 4 — OTA delivery endpoint (in progress)
+- [~] Reverse `OSUpdater` `/firmware_ota_update` protocol (research notes in `docs/RESEARCH_OTA.md`)
+- [ ] Implement `GET /firmware_ota_update` (fields parser, release channel selection, `ota`/`app_update` JSON responses)
+- [ ] OTA payload download endpoint with Range support + `extra_install_options` (offset/size/headers)
+- [ ] Serve `OTAClientEventCheckpoint` / NuxOta `pacific_day_zero_update_complete` (already 200 OK)
+- [ ] AccountManager / OAuth compatibility layer (`auth.meta.com`, `/oauth2/v4/token`, `/device_scoped_user_access_token`)
+
 ## Checkpoint 3 — OTA build pipeline
 - [ ] Linux build script: full OTA → `payload_dumper` → ext4 unpack → patch URLs/CA roots → unified signing key re-sign all system apps → rebuild `vbmeta_system` → `ota_from_target_files` package
 - [ ] `otacerts.zip` private OTA key support
