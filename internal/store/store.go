@@ -525,6 +525,12 @@ func (s *Store) AppByPackage(ctx context.Context, pkg string) (App, error) {
 	return scanApp(s.Pool.QueryRow(ctx, `SELECT `+appCols+` FROM apps WHERE package_name=$1`, pkg))
 }
 
+// UpdateApp stores the descriptive fields; package name and version stay.
+func (s *Store) UpdateApp(ctx context.Context, a App) (App, error) {
+	return scanApp(s.Pool.QueryRow(ctx, `UPDATE apps SET display_name=$2, developer_name=$3, description=$4, category=$5, icon_url=$6, hero_url=$7, published=$8, metadata=$9
+		WHERE id=$1 RETURNING `+appCols, a.ID, a.DisplayName, a.DeveloperName, a.Description, a.Category, a.IconURL, a.HeroURL, a.Published, a.Metadata))
+}
+
 func (s *Store) ListApps(ctx context.Context, onlyPublished bool) ([]App, error) {
 	q := `SELECT ` + appCols + ` FROM apps`
 	if onlyPublished {

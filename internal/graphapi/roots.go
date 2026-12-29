@@ -244,6 +244,8 @@ func (x *exec) viewerObj() any {
 		"frlm_account":                           Obj{"photos_hub": func() any { return x.photosHub(u) }},
 		"account":                                Obj{"id": u.OculusID, "photos_hub": func() any { return x.photosHub(u) }},
 		"actor":                                  Obj{"id": u.OculusID, "photos_hub": func() any { return x.photosHub(u) }},
+		"account_user":                           Obj{"id": u.OculusID, "friends": none}, // Facebook friends and chats
+		"message_threads":                        none,
 		"is_oculus_developer":                    true,
 		"is_oculus_employee":                     false,
 		"is_fb_employee":                         false,

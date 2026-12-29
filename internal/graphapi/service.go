@@ -92,7 +92,7 @@ type Metrics struct {
 }
 
 func (s *Service) Metrics() Metrics {
-	return Metrics{Total: s.totalOps.Load(), Unknown: s.unknownOps.Load(), Unimplemented: s.fallbackOps.Load(), Implemented: s.implOps.Load(), RegisteredOps: len(s.byName), HandledOps: len(s.handlers)}
+	return Metrics{Total: s.totalOps.Load(), Unknown: s.unknownOps.Load(), Unimplemented: s.fallbackOps.Load(), Implemented: s.implOps.Load(), RegisteredOps: len(s.byName) + len(relay.Ops), HandledOps: len(s.handlers)}
 }
 
 // servable reports whether at least one top-level field has a resolver.

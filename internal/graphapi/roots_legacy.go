@@ -43,6 +43,7 @@ func legacyUserFields(x *exec, u store.User, st map[string]any, o Obj) {
 		"payment_account":                        Obj{"id": u.OculusID, "stored_credit": stored, "digital_orders": none},
 		"account_creation_time":                  unix(u.CreatedAt),
 		"current_room":                           none,
+		"groups":                                 none, // Facebook groups
 		"notifications":                          func() any { return x.pendingNotifications(u) },
 		"is_pin_set":                             stateString(st, "pin_hash", "") != "",
 		"client_preference_data":                 []Obj{},
@@ -197,6 +198,7 @@ func echo(field string, f func(x *exec, u *store.User) any) rootFunc {
 }
 
 var legacyRoots = map[string]rootFunc{
+	"message_threads": authed(func(x *exec, u *store.User) any { return []Obj{} }), // Facebook chats
 	"set_allowed_answerer_web_rtc_handshake": authed(func(x *exec, u *store.User) any {
 		r, err := x.s.Store.RecordByID(x.ctx, "cast_handshake", x.str("web_rtc_handshake_id"))
 		t := x.target("user")

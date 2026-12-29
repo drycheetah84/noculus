@@ -47,6 +47,11 @@ func (s *Server) deviceServiceRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/me/headset-codes/{code}", s.handleHeadsetCodeStatus)
 	mux.HandleFunc("POST /api/v1/me/headset-codes/{code}", s.handleHeadsetCodeStatus)
 
+	// VrShell's avatar renderer: Meta's 3D assets aren't available here.
+	mux.HandleFunc("GET /user/{id}/avatar/deliverables", func(w http.ResponseWriter, r *http.Request) {
+		writeAPIError(w, http.StatusNotFound, "no avatar assets on this server", "NotFound", 404)
+	})
+
 	// Files
 	mux.HandleFunc("GET /media/", s.handleMedia)
 	mux.HandleFunc("GET /api/v1/me/media", s.handleMediaList)

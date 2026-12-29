@@ -86,6 +86,12 @@ func TestLegacyQueries(t *testing.T) {
 	}
 	out = w.legacy(w.ta, `Mutation A : B { set_device_owner(<input>) { client_mutation_id, user { id } } }`, map[string]any{"client_mutation_id": "m1"})
 	w.same(out, "set_device_owner", map[string]any{"client_mutation_id": "m1", "user": map[string]any{"id": w.a.OculusID}})
+	out = w.post(w.ta, url.Values{"doc": {"\nquery UniversalShareSheetFetchDataForDestinationsQuery {\n  me {\n    ... on User {\n      groups(first: 5, selected_head_groups: [1, 2]) {\n        edges {\n          node {\n            id\n name }\n        }\n      }\n    }\n  }\n  message_threads(id: [7]) {\n    updated_time\n  }\n}\n"}})
+	w.same(out, "data.me.groups.edges", []any{})
+	w.same(out, "data.message_threads", []any{})
+	out = w.post(w.ta, url.Values{"doc": {`query UniversalShareSheetFetchMessageThreadsWithSearchQuery { viewer { participant_search: message_threads(with_participants: "a", last: 10) { nodes { updated_time } } title_search: message_threads(with_thread_name: "a", last: 10) { nodes { name } } account_user { friends (orderby: [featured], first: 10, named: "a") { nodes { id, name } } } } }`}})
+	w.same(out, "data.viewer.participant_search.nodes", []any{})
+	w.same(out, "data.viewer.account_user.friends.nodes", []any{})
 	if out := w.legacy("", `me() { id }`, nil); out["error"] == nil {
 		t.Fatalf("anonymous: %v", out)
 	}

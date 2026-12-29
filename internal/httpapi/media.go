@@ -7,12 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"hash/fnv"
+	"html/template"
 	"image"
 	"image/color"
 	_ "image/gif" // registers the decoder
 	"image/jpeg"
 	"image/png"
-	"html/template"
 	"io"
 	"mime"
 	"net/http"

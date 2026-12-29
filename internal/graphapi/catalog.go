@@ -148,6 +148,15 @@ func (s *Service) CatalogStatus() []CatalogStatus {
 		}
 		out = append(out, st)
 	}
+	for _, op := range relay.Ops {
+		st := CatalogStatus{Name: op.Name, Apps: op.Apps, Served: "resolver"}
+		for _, sel := range relay.Sets[op.Set] {
+			if _, ok := roots[sel.Name]; !ok && sel.Name != "" && sel.Name != "__typename" {
+				st.Served, st.Missing = "partial", append(st.Missing, sel.Name)
+			}
+		}
+		out = append(out, st)
+	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
 }

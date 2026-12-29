@@ -124,6 +124,7 @@ func (s *Server) routes() {
 	// Admin API
 	s.adminRoutes(mux)
 	s.adminSDKRoutes(mux)
+	s.adminOpsRoutes(mux)
 
 	// Health / metrics
 	mux.HandleFunc("GET /healthz", s.handleHealth)

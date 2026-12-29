@@ -75,9 +75,12 @@ func (s *Server) handleFirmwareOTAUpdate(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if q.Kind == ota.KindTrain {
-		// App trains (system-app bundles updated outside the OS image) are not
-		// produced by the private build pipeline; an empty list means "current".
-		writeJSON(w, http.StatusOK, map[string]any{"update_interval": interval, "app_update": []any{}})
+		apps, err := s.trainUpdates(r, channel)
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"update_interval": interval, "app_update": apps})
 		return
 	}
 	if q.DeviceType == "" {
