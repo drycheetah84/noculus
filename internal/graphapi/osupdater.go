@@ -39,21 +39,3 @@ func hOTAClientEventCheckpoint(ctx context.Context, s *Service, req *Request) (a
 	}
 	return map[string]any{"xfb_ota_client_event_checkpoint": map[string]any{"success": true}}, nil
 }
-
-// PendingOperations are persisted queries shipped by Store.apk and
-// HorizonPlatformProviders.apk in build 53145330037100520 that the original
-// six-APK extraction did not cover. They are registered by name and doc id
-// only: the service answers them with an empty `data` object and records the
-// call (see the "unimplemented" path in ServeHTTP) until their response
-// shapes have been read from the decompiled callers.
-var PendingOperations = []OpMeta{
-	{Name: "CreateHeadsetNotificationTarget", ClientDocID: "10897288004689058497176120847", Schema: "oculus", SourceApps: []string{"HorizonPlatformProviders"}},
-	{Name: "DeleteHeadsetNotifTargetFromAPIMutation", ClientDocID: "369242420610133847287740225885", Schema: "oculus", SourceApps: []string{"HorizonPlatformProviders"}},
-	{Name: "SetHeadsetNotifTargetIsEnabledMutation", ClientDocID: "30004994036046629245605422336", Schema: "oculus", SourceApps: []string{"HorizonPlatformProviders"}},
-	{Name: "OCOnDemandQuickPromotion", ClientDocID: "331025121413189633147973285497", Schema: "oculus", SourceApps: []string{"Store"}},
-	{Name: "OCQuickPromotionSurfaceQuery", ClientDocID: "87739125717158787253671231131", Schema: "oculus", SourceApps: []string{"Store"}},
-	{Name: "OcAppAttestationAndroidKeyAttestationChallengeCreate", ClientDocID: "4868444913993642355385506882", Schema: "oculus", SourceApps: []string{"Store"}},
-	{Name: "OcAppAttestationAndroidKeyAttestationChallengeValidate", ClientDocID: "4269440945227737113279954725", Schema: "oculus", SourceApps: []string{"Store"}},
-	{Name: "OcAppAttestationAndroidKeyStoreKeyNonceCreateMutation", ClientDocID: "1243819458670598139572828425", Schema: "oculus", SourceApps: []string{"Store"}},
-	{Name: "OcAppAttestationGkCheckQuery", ClientDocID: "37765444911899677213443380755", Schema: "oculus", SourceApps: []string{"Store"}},
-}

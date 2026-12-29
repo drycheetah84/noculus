@@ -28,6 +28,7 @@ type Service struct {
 	handlers   map[string]HandlerFunc
 	byName     map[string]OpMeta
 	byDocID    map[string]string
+	catalog    map[string]catalogOp
 	seenOps    map[string]int64
 	unknownOps atomic.Uint64
 	implOps    atomic.Uint64
@@ -58,12 +59,21 @@ func NewService(st *store.Store, ah *auth.Service, authority *pki.Authority, bl 
 		Store: st, Auth: ah, PKI: authority, Blob: bl, Log: log, PublicBaseURL: strings.TrimRight(publicBaseURL, "/"),
 		handlers: map[string]HandlerFunc{}, byName: map[string]OpMeta{}, byDocID: map[string]string{}, seenOps: map[string]int64{},
 	}
-	for _, ops := range [][]OpMeta{BuiltinOperations, AppSafetyOperations, OSUpdaterOperations, AuthOperations, PendingOperations} {
+	for _, ops := range [][]OpMeta{BuiltinOperations, AppSafetyOperations, OSUpdaterOperations, AuthOperations} {
 		for _, op := range ops {
 			s.byName[op.Name] = op
 			if op.ClientDocID != "" {
 				s.byDocID[op.ClientDocID] = op.Name
 			}
+		}
+	}
+	s.catalog = loadCatalog()
+	for name, op := range s.catalog {
+		if _, ok := s.byName[name]; !ok {
+			s.byName[name] = OpMeta{Name: name}
+		}
+		for _, id := range op.IDs {
+			s.byDocID[id[0]] = name
 		}
 	}
 	s.registerHandlers()
@@ -81,6 +91,16 @@ type Metrics struct {
 
 func (s *Service) Metrics() Metrics {
 	return Metrics{Total: s.totalOps.Load(), Unknown: s.unknownOps.Load(), Unimplemented: s.fallbackOps.Load(), Implemented: s.implOps.Load(), RegisteredOps: len(s.byName), HandledOps: len(s.handlers)}
+}
+
+// servable reports whether at least one top-level field has a resolver.
+func (s *Service) servable(op catalogOp) bool {
+	for f := range op.Shape {
+		if _, ok := roots[f]; ok {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Service) HasHandler(op string) bool { _, ok := s.handlers[op]; return ok }
@@ -142,7 +162,7 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if op == "" {
-		// Not in the persisted-query catalogue extracted from the six core APKs.
+		// Not in the persisted-query catalogue extracted from the system APKs.
 		s.unknownOps.Add(1)
 		s.Log.Warn("graphql unknown operation", "doc_id", req.DocID, "operation", req.OperationName, "app", req.AppHint, "keys", req.RawKeys)
 		varsJSON, _ := json.Marshal(req.Variables)
@@ -155,6 +175,10 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h, ok := s.handlers[op]
+	if cat, known := s.catalog[op]; !ok && known && s.servable(cat) {
+		ok = true
+		h = func(ctx context.Context, s *Service, req *Request) (any, error) { return s.runCatalog(ctx, op, cat, req) }
+	}
 	if !ok {
 		// Known Meta operation, custom handler not yet written. Never fabricate errors:
 		// return an empty data object so the client continues as far as possible, and
