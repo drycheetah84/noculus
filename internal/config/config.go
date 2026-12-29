@@ -1,0 +1,98 @@
+package config
+
+import (
+	"errors"
+	"log/slog"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type Config struct {
+	ListenAddr       string
+	DatabaseURL      string
+	PublicBaseURL    string
+	AdminToken       string
+	DataDir          string
+	PKIDir           string
+	TLSCertFile      string
+	TLSKeyFile       string
+	LogLevel          slog.Level
+	SessionTTL        time.Duration
+	DeviceSessionTTL  time.Duration
+	MaxUploadBytes    int64
+	RegistrationOpen  bool
+	RegistrationCode  string
+}
+
+func Load() (Config, error) {
+	c := Config{
+		ListenAddr:       env("META_LISTEN_ADDR", ":8080"),
+		DatabaseURL:      os.Getenv("META_DATABASE_URL"),
+		PublicBaseURL:    strings.TrimRight(env("META_PUBLIC_BASE_URL", "http://127.0.0.1:8080"), "/"),
+		AdminToken:       os.Getenv("META_ADMIN_TOKEN"),
+		DataDir:          env("META_DATA_DIR", "./data"),
+		PKIDir:           env("META_PKI_DIR", "./pki"),
+		TLSCertFile:      os.Getenv("META_TLS_CERT_FILE"),
+		TLSKeyFile:       os.Getenv("META_TLS_KEY_FILE"),
+		SessionTTL:       envDuration("META_SESSION_TTL", 30*24*time.Hour),
+		DeviceSessionTTL: envDuration("META_DEVICE_SESSION_TTL", 90*24*time.Hour),
+		MaxUploadBytes:   envInt64("META_MAX_UPLOAD_BYTES", 4<<30),
+		RegistrationOpen: env("META_REGISTRATION_OPEN", "true") == "true",
+		RegistrationCode: os.Getenv("META_REGISTRATION_CODE"),
+	}
+	if c.DatabaseURL == "" {
+		return c, errors.New("META_DATABASE_URL is required")
+	}
+	if c.AdminToken == "" {
+		return c, errors.New("META_ADMIN_TOKEN is required")
+	}
+	if (c.TLSCertFile == "") != (c.TLSKeyFile == "") {
+		return c, errors.New("META_TLS_CERT_FILE and META_TLS_KEY_FILE must be set together")
+	}
+	switch strings.ToLower(env("META_LOG_LEVEL", "info")) {
+	case "debug":
+		c.LogLevel = slog.LevelDebug
+	case "warn":
+		c.LogLevel = slog.LevelWarn
+	case "error":
+		c.LogLevel = slog.LevelError
+	default:
+		c.LogLevel = slog.LevelInfo
+	}
+	return c, nil
+}
+
+func env(k, def string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return def
+}
+
+func envDuration(k string, def time.Duration) time.Duration {
+	v := os.Getenv(k)
+	if v == "" {
+		return def
+	}
+	if d, err := time.ParseDuration(v); err == nil {
+		return d
+	}
+	if n, err := strconv.Atoi(v); err == nil {
+		return time.Duration(n) * time.Second
+	}
+	return def
+}
+
+func envInt64(k string, def int64) int64 {
+	v := os.Getenv(k)
+	if v == "" {
+		return def
+	}
+	n, err := strconv.ParseInt(v, 10, 64)
+	if err != nil {
+		return def
+	}
+	return n
+}

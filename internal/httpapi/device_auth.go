@@ -1,0 +1,306 @@
+package httpapi
+
+import (
+	"crypto"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/quest-private/meta-backend/internal/pki"
+	"github.com/quest-private/meta-backend/internal/store"
+)
+
+// DeviceAuthServer protocol reversed from DeviceAuthServer_DeviceAuthServer.apk:
+//   POST /ota_request        ChallengeRequest -> ChallengeResponse
+//   POST /login_request      ChallengeRequest -> ChallengeResponse
+//   POST /register           RegisterRequest  -> {success: bool}
+//   POST /login              LoginRequest     -> LoginResponse {access_token, device_ent_id, session_ttl}
+//   POST /remote_provisioning_registration_request /remote_provisioning_register (DRK/DI3 registration packages)
+// All payloads are JSON (Gson / Volley JsonObjectRequest) to graph.facebook-hardware.com.
+
+const challengeTTL = 10 * time.Minute
+
+type challengeResponse struct {
+	Challenge          string `json:"challenge"`
+	SignatureAlgorithm string `json:"signature_algorithm"`
+}
+
+func randomToken(n int) string {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		return ""
+	}
+	return hex.EncodeToString(b)
+}
+
+func (s *Server) issueChallenge(r *http.Request, fingerprint, serial string) (string, error) {
+	challengeBody := map[string]any{
+		"device_id":   serial,
+		"device_type": "eureka",
+		"nonce":       randomToken(16),
+		"use_domain":  true,
+	}
+	raw, err := json.Marshal(challengeBody)
+	if err != nil {
+		return "", err
+	}
+	challenge := base64.StdEncoding.EncodeToString(raw)
+	if err := s.Store.CreateChallenge(r.Context(), challenge, fingerprint, serial, time.Now().Add(challengeTTL)); err != nil {
+		return "", err
+	}
+	return challenge, nil
+}
+
+func (s *Server) handleOTARequestChallenge(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		AccessToken         string `json:"access_token"`
+		DeviceAccessToken   string `json:"device_access_token"`
+		TargetDeviceSerial  string `json:"target_device_serial"`
+		OTAProtocolVersion  int    `json:"ota_protocol_version"`
+	}
+	if err := decodeJSONBody(r, &req, 1<<20); err != nil {
+		writeAPIError(w, http.StatusBadRequest, "bad request: "+err.Error(), "OAuthException", 400)
+		return
+	}
+	// Device access token if supplied should resolve to a session; app access_token only needs to be present.
+	if req.DeviceAccessToken != "" {
+		if _, err := s.Auth.Resolve(r.Context(), req.DeviceAccessToken); err != nil {
+			writeAPIError(w, http.StatusUnauthorized, "invalid device access token", "OAuthException", 190)
+			return
+		}
+	} else if strings.TrimSpace(req.AccessToken) == "" {
+		writeAPIError(w, http.StatusBadRequest, "missing access_token", "OAuthException", 190)
+		return
+	}
+	challenge, err := s.issueChallenge(r, "", req.TargetDeviceSerial)
+	if err != nil {
+		s.Log.Error("ota_request challenge failed", "err", err)
+		writeAPIError(w, http.StatusInternalServerError, "could not create challenge", "ServerError", 500)
+		return
+	}
+	writeJSON(w, http.StatusOK, challengeResponse{Challenge: challenge, SignatureAlgorithm: "sha256WithRSAEncryption"})
+}
+
+func (s *Server) handleLoginRequestChallenge(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		AccessToken         string   `json:"access_token"`
+		AuthProtocolVersion int      `json:"auth_protocol_version"`
+		DeviceCertificate   string   `json:"device_certificate"`
+		SupportedAlgorithms []string `json:"supported_algorithms"`
+	}
+	if err := decodeJSONBody(r, &req, 1<<20); err != nil {
+		writeAPIError(w, http.StatusBadRequest, "bad request: "+err.Error(), "OAuthException", 400)
+		return
+	}
+	if strings.TrimSpace(req.DeviceCertificate) == "" {
+		writeAPIError(w, http.StatusBadRequest, "missing device_certificate", "OAuthException", 400)
+		return
+	}
+	cert, err := pki.ParseCertificatePEM([]byte(req.DeviceCertificate))
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest, "invalid device_certificate", "OAuthException", 400)
+		return
+	}
+	fp := pki.FingerprintSHA256(cert)
+	challenge, err := s.issueChallenge(r, fp, cert.Subject.CommonName)
+	if err != nil {
+		writeAPIError(w, http.StatusInternalServerError, "could not create challenge", "ServerError", 500)
+		return
+	}
+	writeJSON(w, http.StatusOK, challengeResponse{Challenge: challenge, SignatureAlgorithm: "sha256WithRSAEncryption"})
+}
+
+type registerRequest struct {
+	AccessToken         string   `json:"access_token"`
+	AuthProtocolVersion int      `json:"auth_protocol_version"`
+	DeviceCertificates  []string `json:"device_certificates"`
+}
+
+func (s *Server) handleDeviceRegister(w http.ResponseWriter, r *http.Request) {
+	var req registerRequest
+	if err := decodeJSONBody(r, &req, 4<<20); err != nil {
+		writeAPIError(w, http.StatusBadRequest, "bad request: "+err.Error(), "OAuthException", 400)
+		return
+	}
+	if len(req.DeviceCertificates) == 0 {
+		writeAPIError(w, http.StatusBadRequest, "missing device_certificates", "OAuthException", 400)
+		return
+	}
+	// Device sends up to two PEMs (INSECURE + SECURE). Accept any chain anchored in our private root CA.
+	registered := 0
+	var lastErr error
+	for _, pemStr := range req.DeviceCertificates {
+		certs, err := pki.ParseCertificatesPEM([]byte(pemStr))
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		leaf, err := s.PKI.VerifyChains(certs)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		fp := pki.FingerprintSHA256(leaf)
+		var deviceID string
+		if existing, err := s.Store.CertificateByFingerprint(r.Context(), fp); err == nil {
+			deviceID = existing.DeviceID
+		} else if errors.Is(err, store.ErrNotFound) {
+			// Find a device with this serial or create a new one.
+			dev, err := s.findOrCreateDeviceForCert(r, leaf.Subject.CommonName, fp)
+			if err != nil {
+				lastErr = err
+				continue
+			}
+			deviceID = dev.ID
+			rec := store.DeviceCertificate{
+				DeviceID: deviceID, FingerprintSHA256: fp, Subject: leaf.Subject.CommonName, SerialHex: pki.SerialHex(leaf),
+				CertPEM: pemStr, CAFingerprint: pki.FingerprintSHA256(s.PKI.InterCert), ExpiresAt: leaf.NotAfter,
+			}
+			if err := s.Store.AddDeviceCertificate(r.Context(), rec); err != nil && !strings.Contains(err.Error(), "duplicate key") {
+				lastErr = err
+				continue
+			}
+		} else {
+			lastErr = err
+			continue
+		}
+		if deviceID != "" {
+			registered++
+		}
+	}
+	if registered == 0 {
+		msg := "no certificate chain anchored in private root CA was supplied"
+		if lastErr != nil {
+			msg += ": " + lastErr.Error()
+		}
+		writeAPIError(w, http.StatusBadRequest, msg, "OAuthException", 400)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"success": true})
+}
+
+func (s *Server) findOrCreateDeviceForCert(r *http.Request, serial, fp string) (store.Device, error) {
+	// Reuse an existing device if a certificate for the same serial was previously registered.
+	devs, err := s.Store.ListDevicesBySerial(r.Context(), serial, 1)
+	if err == nil && len(devs) > 0 {
+		return devs[0], nil
+	}
+	meta, _ := json.Marshal(map[string]any{"first_cert_fingerprint": fp})
+	return s.Store.CreateDevice(r.Context(), "eureka", serial, "", meta)
+}
+
+func (s *Server) handleDeviceLogin(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		AccessToken         string `json:"access_token"`
+		AuthProtocolVersion int    `json:"auth_protocol_version"`
+		Challenge           string `json:"challenge"`
+		DeviceCertificate   string `json:"device_certificate"`
+		ExistingDeviceEntID string `json:"existing_device_ent_id"`
+		SignedChallenge     string `json:"signed_challenge"`
+		SocSerial           string `json:"soc_serial"`
+	}
+	if err := decodeJSONBody(r, &req, 4<<20); err != nil {
+		writeAPIError(w, http.StatusBadRequest, "bad request: "+err.Error(), "OAuthException", 400)
+		return
+	}
+	if req.Challenge == "" || req.DeviceCertificate == "" || req.SignedChallenge == "" {
+		writeAPIError(w, http.StatusBadRequest, "challenge, device_certificate and signed_challenge are required", "OAuthException", 400)
+		return
+	}
+	cert, err := pki.ParseCertificatePEM([]byte(req.DeviceCertificate))
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest, "invalid device_certificate", "OAuthException", 400)
+		return
+	}
+	fp := pki.FingerprintSHA256(cert)
+	challengeFP, _, err := s.Store.ConsumeChallenge(r.Context(), req.Challenge)
+	if err != nil {
+		writeAPIError(w, http.StatusUnauthorized, "challenge unknown, expired or already used", "OAuthException", 190)
+		return
+	}
+	if challengeFP != "" && challengeFP != fp {
+		writeAPIError(w, http.StatusUnauthorized, "challenge was issued for a different certificate", "OAuthException", 190)
+		return
+	}
+	sig, err := base64.StdEncoding.DecodeString(strings.TrimSpace(req.SignedChallenge))
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest, "signed_challenge is not valid base64", "OAuthException", 400)
+		return
+	}
+	if err := pki.VerifyChallengeSignature(cert, req.Challenge, sig, crypto.SHA256); err != nil {
+		writeAPIError(w, http.StatusUnauthorized, "challenge signature verification failed", "OAuthException", 190)
+		return
+	}
+	if certRecord, err := s.Store.CertificateByFingerprint(r.Context(), fp); err == nil {
+		if certRecord.RevokedAt != nil {
+			writeAPIError(w, http.StatusUnauthorized, "device certificate revoked", "OAuthException", 190)
+			return
+		}
+	}
+	// Resolve device: certificate fingerprint → existing_device_ent_id → new registration.
+	var dev store.Device
+	found := false
+	if rec, err := s.Store.CertificateByFingerprint(r.Context(), fp); err == nil {
+		if d, err := s.Store.DeviceByID(r.Context(), rec.DeviceID); err == nil {
+			dev, found = d, true
+		}
+	}
+	if !found && req.ExistingDeviceEntID != "" && req.ExistingDeviceEntID != "0" {
+		if d, err := s.Store.DeviceByEntID(r.Context(), req.ExistingDeviceEntID); err == nil {
+			dev, found = d, true
+		}
+	}
+	if !found {
+		d, err := s.findOrCreateDeviceForCert(r, cert.Subject.CommonName, fp)
+		if err != nil {
+			writeAPIError(w, http.StatusInternalServerError, "could not create device record", "ServerError", 500)
+			return
+		}
+		dev, found = d, true
+	}
+	if _, err := s.Store.CertificateByFingerprint(r.Context(), fp); errors.Is(err, store.ErrNotFound) {
+		rec := store.DeviceCertificate{
+			DeviceID: dev.ID, FingerprintSHA256: fp, Subject: cert.Subject.CommonName, SerialHex: pki.SerialHex(cert),
+			CertPEM: req.DeviceCertificate, CAFingerprint: pki.FingerprintSHA256(s.PKI.InterCert), ExpiresAt: cert.NotAfter,
+		}
+		if err := s.Store.AddDeviceCertificate(r.Context(), rec); err != nil && !strings.Contains(err.Error(), "duplicate key") {
+			s.Log.Error("add login cert failed", "err", err)
+		}
+	}
+	if req.SocSerial != "" {
+		_ = s.Store.UpdateDeviceSocSerial(r.Context(), dev.ID, req.SocSerial)
+	}
+	_ = s.Store.TouchDevice(r.Context(), dev.ID)
+
+	// If the login carries a user-bound access token, bind this device to that user.
+	if req.AccessToken != "" {
+		if p, err := s.Auth.Resolve(r.Context(), req.AccessToken); err == nil && p.User != nil {
+			_ = s.Store.BindDeviceUser(r.Context(), dev.ID, p.User.ID)
+		}
+	}
+
+	ttl := s.Cfg.DeviceSessionTTL
+	token, err := s.Auth.CreateDeviceSession(r.Context(), dev.ID, ttl)
+	if err != nil {
+		writeAPIError(w, http.StatusInternalServerError, "could not create device session", "ServerError", 500)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"access_token":  token,
+		"device_ent_id": dev.DeviceEntID,
+		"session_ttl":   int(ttl.Seconds()),
+	})
+}
+
+func (s *Server) handleRemoteProvisioningNotImplemented(w http.ResponseWriter, r *http.Request) {
+	writeAPIError(w, http.StatusNotImplemented, "remote provisioning registration is not implemented yet", "NotImplemented", 501)
+}
+
+func (s *Server) handlePing(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"success": true})
+}

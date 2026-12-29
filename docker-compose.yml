@@ -1,0 +1,42 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: meta
+      POSTGRES_USER: meta
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U meta -d meta"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  meta-server:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      META_LISTEN_ADDR: ":8080"
+      META_DATABASE_URL: postgres://meta:${POSTGRES_PASSWORD:-change-me}@postgres:5432/meta?sslmode=disable
+      META_ADMIN_TOKEN: ${META_ADMIN_TOKEN:?set META_ADMIN_TOKEN}
+      META_PUBLIC_BASE_URL: ${META_PUBLIC_BASE_URL:-http://localhost:8080}
+      META_DATA_DIR: /app/data
+      META_PKI_DIR: /app/pki
+      META_REGISTRATION_OPEN: ${META_REGISTRATION_OPEN:-true}
+      META_REGISTRATION_CODE: ${META_REGISTRATION_CODE:-}
+      META_LOG_LEVEL: ${META_LOG_LEVEL:-info}
+    volumes:
+      - metdata:/app/data
+      - metapki:/app/pki
+    ports:
+      - "8080:8080"
+
+volumes:
+  pgdata:
+  metdata:
+  metapki:

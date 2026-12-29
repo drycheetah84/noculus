@@ -1,0 +1,19 @@
+# runtime data and secrets
+/data/
+/pki/
+/bin/
+*.exe
+*.test
+*.out
+*.prof
+.env
+.env.*
+!.env.example
+
+# local reverse-engineering artifacts (large / third-party APK content is not part of this repo)
+/../reverse/jadx/
+/../extracted/dex_strings/
+/../extracted/persisted_queries/
+*.apk
+*.so
+*.dex
