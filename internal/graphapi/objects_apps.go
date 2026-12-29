@@ -344,6 +344,6 @@ func (x *exec) backupObj(b store.CloudBackup) Obj {
 	m := map[string]any{}
 	_ = json.Unmarshal(b.Metadata, &m)
 	return Obj{"__typename": "UserCloudBackup", "id": b.ID, "backup_time": unix(b.UpdatedAt), "backup_type": stateString(m, "backup_type", "AUTOMATIC"), "device_serial": stateString(m, "device_serial", ""),
-		"file_size": b.Size, "ordering_key": unix(b.UpdatedAt), "cdn_url": x.s.PublicBaseURL + "/backups/download/" + url.PathEscape(b.ID),
+		"file_size": b.Size, "ordering_key": unix(b.UpdatedAt), "cdn_url": func() any { return x.signed("/backups/download/" + b.ID) },
 		"application": func() any { return x.appByID(b.AppID) }}
 }

@@ -66,3 +66,23 @@ func (s *Store) PurgeSessions(ctx context.Context) (int64, error) {
 	t, err := s.Pool.Exec(ctx, `DELETE FROM sessions WHERE expires_at < now()-interval '7 days' OR revoked_at < now()-interval '7 days'`)
 	return t.RowsAffected(), err
 }
+
+// UserDevices lists the headsets a user owns.
+func (s *Store) UserDevices(ctx context.Context, user string) ([]Device, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT `+deviceCols+` FROM devices WHERE user_id=$1::uuid ORDER BY registered_at DESC LIMIT 100`, user)
+	return collect(rows, err, scanDevice)
+}
+
+// EndPresence takes the user offline at once.
+func (s *Store) EndPresence(ctx context.Context, user string) error {
+	_, err := s.Pool.Exec(ctx, `UPDATE presence SET app_id='', destination='', lobby_session='', match_session='', deeplink='', joinable=FALSE, updated_at=now()-interval '1 day' WHERE user_id=$1::uuid`, user)
+	return err
+}
+
+// MeetLobby records that everybody now in the presence's lobby met its user.
+func (s *Store) MeetLobby(ctx context.Context, p Presence) error {
+	_, err := s.Pool.Exec(ctx, `INSERT INTO social_edges(src,dst,kind)
+		SELECT v.a, v.b, $4 FROM presence o, LATERAL (VALUES ($1::uuid, o.user_id), (o.user_id, $1::uuid)) v(a,b)
+		WHERE o.app_id=$2 AND o.lobby_session=$3 AND o.user_id<>$1::uuid AND o.updated_at > now()-interval '5 minutes' ON CONFLICT DO NOTHING`, p.UserID, p.AppID, p.Lobby, EdgeMet)
+	return err
+}

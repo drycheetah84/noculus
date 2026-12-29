@@ -1,0 +1,182 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"net/http"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/quest-private/meta-backend/internal/store"
+)
+
+func (s *Server) deviceServiceRoutes(mux *http.ServeMux) {
+	// Accounts
+	mux.HandleFunc("GET /pwd_key_fetch", s.handlePasswordKey)
+	mux.HandleFunc("POST /accounts_login", s.handleAccountsLogin)
+	mux.HandleFunc("POST /change_pin", s.handleChangePIN)
+	mux.HandleFunc("POST /verify_pin", s.handleVerifyPIN)
+	for _, p := range []string{"/resend_delta_pin", "/login_checkpoint_verify", "/two_factor_methods", "/two_factor_send_code", "/two_factor_verify_code"} {
+		mux.HandleFunc("GET "+p, handleNoSecondFactor)
+		mux.HandleFunc("POST "+p, handleNoSecondFactor)
+	}
+	mux.HandleFunc("POST /auth/create_session_for_app", s.handleSessionForApp)
+	mux.HandleFunc("POST /api/v1/auth/nonce", s.handleNonceCreate)
+	mux.HandleFunc("POST /api/v1/auth/nonce/exchange", s.handleNonceExchange)
+
+	// Files
+	mux.HandleFunc("GET /media/", s.handleMedia)
+	mux.HandleFunc("GET /api/v1/me/media", s.handleMediaList)
+	mux.HandleFunc("POST /api/v1/me/media", s.handleMediaUpload)
+	mux.HandleFunc("DELETE /api/v1/me/media/{id}", s.handleMediaDelete)
+	mux.HandleFunc("POST /user_update_avatar_metadata", s.handleAvatarMetadata)
+	mux.HandleFunc("POST /oc_vr_to_app_share", s.handleShareToApp)
+	mux.HandleFunc("POST /report_bug", s.handleReportBug)
+	for ns := range uploadNamespaces {
+		mux.HandleFunc("GET /"+ns+"/{key}", s.handleResumable)
+		mux.HandleFunc("POST /"+ns+"/{key}", s.handleResumable)
+	}
+
+	// Presence, parties, messages, remote control (for companion clients)
+	mux.HandleFunc("PUT /api/v1/me/presence", s.handlePresence)
+	mux.HandleFunc("DELETE /api/v1/me/presence", s.handlePresence)
+	mux.HandleFunc("GET /api/v1/party/{op}", s.handleParty)
+	mux.HandleFunc("POST /api/v1/party/{op}", s.handleParty)
+	mux.HandleFunc("POST /api/v1/parties/{id}/join", s.handlePartyJoin)
+	mux.HandleFunc("GET /api/v1/groups/{id}/messages", s.handleMessages)
+	mux.HandleFunc("POST /api/v1/groups/{id}/messages", s.handleMessages)
+	mux.HandleFunc("GET /api/v1/me/devices", s.handleDevices)
+	mux.HandleFunc("POST /api/v1/me/remote-installs", s.handleRemoteInstall)
+	mux.HandleFunc("POST /api/v1/me/remote-launches", s.handleRemoteLaunch)
+	mux.HandleFunc("GET /api/v1/me/notifications", s.handleNotifications)
+	for _, m := range []string{"GET", "POST", "DELETE"} {
+		mux.HandleFunc(m+" /api/v1/me/devices/{id}/remote-wipe", s.handleRemoteWipe)
+	}
+
+	// Casting to a browser
+	mux.HandleFunc("GET /cast/{id}", s.handleCastPage)
+	mux.HandleFunc("POST /cast/{id}/offer", s.handleCastOffer)
+	mux.HandleFunc("POST /cast/{id}/answer", s.handleCastAnswer)
+
+	// Services that need Meta's own infrastructure
+	for _, p := range vestaCalls {
+		for _, id := range []string{"ocid", "fbid"} {
+			mux.HandleFunc("POST /vesta_"+p+"_with_"+id+"_based_auth", s.handleVesta)
+		}
+	}
+	mux.HandleFunc("POST /rl_push_notification_subscribe", s.handleBrowserPush)
+	mux.HandleFunc("GET /get_accounts_center_cookie", s.handleNoCookie)
+	mux.HandleFunc("POST /get_accounts_center_cookie", s.handleNoCookie)
+
+	mux.HandleFunc("/", s.handleFallback)
+}
+
+// Vesta keeps end-to-end encryption keys in Meta's hardware security modules.
+// Clients only accept answers signed by those, so nobody else can provide it.
+var vestaCalls = []string{"init", "begin_register", "finish_register", "begin_login", "finish_login", "get_user_info", "get_success_restore_history", "delete_account"}
+
+func (s *Server) handleVesta(w http.ResponseWriter, r *http.Request) {
+	if s.authed(w, r, false) == nil {
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/vesta_get_user_info") {
+		writeJSON(w, http.StatusOK, map[string]any{"is_registered": false})
+		return
+	}
+	writeAPIError(w, http.StatusNotImplemented, "key backup needs Meta's hardware security modules", "NotImplemented", 2)
+}
+
+func (s *Server) handleNoCookie(w http.ResponseWriter, r *http.Request) {
+	writeAPIError(w, http.StatusNotImplemented, "Accounts Center is a Meta website and is not provided", "NotImplemented", 2)
+}
+
+// handleBrowserPush remembers the browser's push subscription.
+func (s *Server) handleBrowserPush(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+	_ = r.ParseForm()
+	p := s.authed(w, r, false)
+	if p == nil {
+		return
+	}
+	d := map[string]any{}
+	for k, v := range r.PostForm {
+		if k != "access_token" && len(d) < 30 {
+			d[clip(k, 100)] = clip(strings.Join(v, ","), 4096)
+		}
+	}
+	if _, err := s.Store.PutRecord(r.Context(), store.Record{ID: "webpush:" + p.User.ID + ":" + p.DeviceID, Kind: "browser_push", UserID: p.User.ID, Subject: p.DeviceID, Data: d}, 0); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"success": true})
+}
+
+// ---------- everything else ----------
+
+var (
+	versionRE = regexp.MustCompile(`^/v[0-9]{1,2}\.[0-9]/`)
+	digitsRE  = regexp.MustCompile(`[0-9]{5,}|[0-9a-fA-F-]{24,}`)
+)
+
+// normalize removes the Graph API version prefix some clients use.
+func normalize(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if m := versionRE.FindString(r.URL.Path); m != "" {
+			r2 := *r
+			u := *r.URL
+			u.Path, u.RawPath = u.Path[len(m)-1:], ""
+			r2.URL = &u
+			r = &r2
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+const maxUnknownPaths = 1000
+
+// handleFallback serves paths that begin with an object id, which the mux
+// cannot express, and records calls this server does not know.
+func (s *Server) handleFallback(w http.ResponseWriter, r *http.Request) {
+	segs := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+	if len(segs) == 2 && segs[1] == "user_cloud_backup" && r.Method == http.MethodPost {
+		s.handleBackupUpload(w, r, segs[0])
+		return
+	}
+	if s.Graph.ServeSDK(w, r) {
+		return
+	}
+	name := r.Method + " " + clip(digitsRE.ReplaceAllString(r.URL.Path, "{id}"), 200)
+	s.mu.Lock()
+	fresh := !s.unknownPaths[name] && len(s.unknownPaths) < maxUnknownPaths
+	if fresh {
+		s.unknownPaths[name] = true
+	}
+	s.mu.Unlock()
+	if fresh && r.URL.Path != "/" && r.URL.Path != "/favicon.ico" {
+		keys := []string{}
+		for k := range r.URL.Query() {
+			if len(keys) < 50 {
+				keys = append(keys, clip(k, 100))
+			}
+		}
+		b, _ := json.Marshal(map[string]any{"host": clip(r.Host, 200), "parameters": keys, "content_type": clip(r.Header.Get("Content-Type"), 200)})
+		if err := s.Store.InsertUnknownOperation(r.Context(), "", name, "rest:"+clip(r.UserAgent(), 160), b); err != nil {
+			s.Log.Error("unknown call not recorded", "err", err)
+		}
+	}
+	writeAPIError(w, http.StatusNotFound, "unknown path", "GraphMethodException", 803)
+}
+
+// longTransfer reports whether a request may take longer than an API call.
+func longTransfer(path string) bool {
+	first, rest, _ := strings.Cut(strings.TrimPrefix(path, "/"), "/")
+	_, resumable := uploadNamespaces[first]
+	switch first {
+	case "media", "binaries", "assets", "backups", "ota", "report_bug", "oculus_package_parts":
+		return true
+	}
+	return resumable || strings.HasSuffix(rest, "user_cloud_backup") || path == "/api/v1/me/media" || strings.HasPrefix(path, "/admin/v1/ota/releases") ||
+		(strings.HasPrefix(path, "/admin/v1/apps/") && strings.HasSuffix(path, "/binaries"))
+}
+
+const longTimeout = 6 * time.Hour

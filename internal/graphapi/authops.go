@@ -45,9 +45,9 @@ func (s *Service) issue(ctx context.Context, p *auth.Principal, kind string) (st
 	if s.Auth == nil {
 		return "", errors.New("auth service unavailable")
 	}
-	// A device token only stands in for its owner when reading; it must not be
-	// exchangeable for a transferable user token.
-	if p.Kind == "device" {
+	// Tokens held by a device or an app must not be exchangeable for a
+	// transferable user token.
+	if p.Delegated() {
 		return "", auth.ErrUnauthorized
 	}
 	return s.Auth.IssueUserToken(ctx, p.User.ID, p.DeviceID, kind, 0)

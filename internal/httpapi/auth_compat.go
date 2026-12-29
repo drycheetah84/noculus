@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/quest-private/meta-backend/internal/graphapi"
 	"github.com/quest-private/meta-backend/internal/store"
 )
 
@@ -81,12 +82,10 @@ func (s *Server) handleCompatLogin(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, msg, "OAuthException", 100)
 		return
 	}
-	u, token, err := s.Auth.Login(r.Context(), req.Email, req.Password)
-	if err != nil {
-		writeAPIError(w, http.StatusUnauthorized, "invalid email or password", "OAuthException", 190)
+	u, token, ok := s.login(w, r, req.Email, req.Password)
+	if !ok {
 		return
 	}
-	s.Store.Audit(r.Context(), u.ID, "user.login", u.ID, nil)
 	writeJSON(w, http.StatusOK, loginResponse(token, &u))
 }
 
@@ -107,7 +106,7 @@ func (s *Server) handleAccountsLogout(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleAuthenticateApplication(w http.ResponseWriter, r *http.Request) {
 	p, err := s.principalFromRequest(r)
-	if err != nil || p.User == nil {
+	if err != nil || p.User == nil || p.Delegated() {
 		writeAPIError(w, http.StatusUnauthorized, "user access token required", "OAuthException", 190)
 		return
 	}
@@ -116,14 +115,9 @@ func (s *Server) handleAuthenticateApplication(w http.ResponseWriter, r *http.Re
 		writeAPIError(w, http.StatusBadRequest, "invalid form body", "GraphMethodException", 100)
 		return
 	}
-	kind := "app"
-	deviceID := ""
-	if parseBoolLoose(r.PostForm.Get("device_scoped")) {
-		kind, deviceID = "device_scoped", p.DeviceID
-	}
-	token, err := s.Auth.IssueUserToken(r.Context(), p.User.ID, deviceID, kind, s.Cfg.SessionTTL)
+	token, kind, err := s.Graph.IssueAppSession(graphapi.WithPrincipal(r.Context(), p), r.Form.Get("app_id"), r.Form.Get("package_name"), parseBoolLoose(r.Form.Get("device_scoped")))
 	if err != nil {
-		writeAPIError(w, http.StatusInternalServerError, "failed to issue token", "ServerError", 2)
+		s.fail(w, r, err)
 		return
 	}
 	detail, _ := json.Marshal(map[string]any{"app_id": r.PostForm.Get("app_id"), "package_name": r.PostForm.Get("package_name"), "kind": kind})
@@ -136,7 +130,7 @@ func (s *Server) handleAuthenticateApplication(w http.ResponseWriter, r *http.Re
 // records the user as the device's owner.
 func (s *Server) handleDeviceScopedUserToken(w http.ResponseWriter, r *http.Request) {
 	p, err := s.principalFromRequest(r)
-	if err != nil || p.User == nil {
+	if err != nil || p.User == nil || p.Delegated() {
 		writeAPIError(w, http.StatusUnauthorized, "user access token required", "OAuthException", 190)
 		return
 	}
@@ -162,14 +156,4 @@ func (s *Server) handleDeviceScopedUserToken(w http.ResponseWriter, r *http.Requ
 	detail, _ := json.Marshal(map[string]any{"device_id": dp.DeviceID, "device_serial": r.PostForm.Get("device_serial")})
 	s.Store.Audit(r.Context(), p.User.ID, "user.device_scoped_token", dp.DeviceID, detail)
 	writeJSON(w, http.StatusOK, loginResponse(token, p.User))
-}
-
-// handleUserHeartbeat acknowledges a presence heartbeat. There is no social
-// graph yet, so nobody needs pinging; the client is asked back in 5 minutes.
-func (s *Server) handleUserHeartbeat(w http.ResponseWriter, r *http.Request) {
-	if _, err := s.principalFromRequest(r); err != nil {
-		writeAPIError(w, http.StatusUnauthorized, "user access token required", "OAuthException", 190)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"seconds_until_next_call_due": 300, "users_to_ping": []any{}})
 }

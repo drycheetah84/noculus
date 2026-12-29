@@ -73,9 +73,8 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if email == "" {
 		email = req.Username
 	}
-	u, token, err := s.Auth.Login(r.Context(), email, req.Password)
-	if err != nil {
-		writeAPIError(w, http.StatusUnauthorized, "invalid email or password", "Unauthorized", 401)
+	u, token, ok := s.login(w, r, email, req.Password)
+	if !ok {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -101,6 +100,12 @@ func (s *Server) requestToken(r *http.Request) string {
 	token := extractBearerToken(r.Header.Get("Authorization"))
 	if token == "" {
 		token = strings.TrimSpace(r.Header.Get("X-Access-Token"))
+	}
+	if token == "" {
+		token = strings.TrimSpace(r.URL.Query().Get("access_token"))
+	}
+	if token == "" && r.PostForm != nil { // only after the handler parsed the form
+		token = strings.TrimSpace(r.PostForm.Get("access_token"))
 	}
 	return token
 }
@@ -210,20 +215,23 @@ func (s *Server) handleAssetDownload(w http.ResponseWriter, r *http.Request) {
 	s.serveBlob(w, r, rel, sha, "application/octet-stream", time.Time{})
 }
 
+// handleBackupDownload serves the owner, or anyone holding a signed link: the
+// headset's backup transport downloads without a token.
 func (s *Server) handleBackupDownload(w http.ResponseWriter, r *http.Request) {
-	p, err := s.principalFromRequest(r)
-	if err != nil || p.User == nil {
-		writeAPIError(w, http.StatusUnauthorized, "authentication required", "Unauthorized", 401)
-		return
-	}
 	id := r.PathValue("id")
-	b, err := s.Store.BackupByID(r.Context(), p.User.ID, id)
-	if err != nil {
-		writeAPIError(w, http.StatusNotFound, "backup not found", "NotFound", 404)
-		return
+	var b store.CloudBackup
+	var err error
+	if s.Graph.VerifySigned(r.Context(), r.URL.Path, r.URL.Query()) {
+		b, err = s.Store.AnyBackupByID(r.Context(), id)
+	} else {
+		p := s.authed(w, r, true)
+		if p == nil {
+			return
+		}
+		b, err = s.Store.BackupByID(r.Context(), p.User.ID, id)
 	}
-	if b.BlobPath == "" {
-		writeAPIError(w, http.StatusNotFound, "backup has no data", "NotFound", 404)
+	if err != nil || b.BlobPath == "" {
+		writeAPIError(w, http.StatusNotFound, "backup not found", "NotFound", 404)
 		return
 	}
 	name := sanitizeFilename(b.AppID) + "_" + b.ID + ".backup"

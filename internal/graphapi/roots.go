@@ -7,7 +7,7 @@ import (
 )
 
 // roots maps every top-level response field to its resolver.
-var roots = mergeRoots(viewerRoots, socialRoots, groupRoots, appRoots, deviceRoots, serviceRoots)
+var roots = mergeRoots(viewerRoots, socialRoots, groupRoots, appRoots, deviceRoots, serviceRoots, mediaRoots, legacyRoots)
 
 func mergeRoots(ms ...map[string]rootFunc) map[string]rootFunc {
 	out := map[string]rootFunc{}
@@ -166,7 +166,15 @@ var viewerRoots = map[string]rootFunc{
 		}
 		return x.viewerObj()
 	},
-	"me": authed(func(x *exec, u *store.User) any { return x.userObj(*u) }),
+	"me": func(x *exec) any {
+		if x.viewer == nil && x.device != "" { // headset nobody signed in to yet
+			return Obj{"hwm_device": func() any { return x.managedDevice() }, "owned_devices": conn(nil)}
+		}
+		if u := x.user(); u != nil {
+			return x.userObj(*u)
+		}
+		return nil
+	},
 }
 
 func (x *exec) viewerObj() any {
@@ -232,7 +240,13 @@ func (x *exec) viewerObj() any {
 		"can_create_adult_only_communities": false, "can_create_minor_eligible_communities": true,
 		"eligible_promotions": none, "fb_linked_status": "NOT_LINKED",
 		"family_info":                            Obj{"access_restrictions": Obj{"visibility_settings_cap": "ALLOW_JOINABLE"}},
-		"frlm_account":                           Obj{"photos_hub": Obj{"media_items": func() any { return x.mediaItems(u) }}},
+		"frlm_account":                           Obj{"photos_hub": func() any { return x.photosHub(u) }},
+		"account":                                Obj{"id": u.OculusID, "photos_hub": func() any { return x.photosHub(u) }},
+		"actor":                                  Obj{"id": u.OculusID, "photos_hub": func() any { return x.photosHub(u) }},
+		"is_oculus_developer":                    true,
+		"is_oculus_employee":                     false,
+		"is_fb_employee":                         false,
+		"privacy_audience_options":               func() any { return x.audienceOptions(u) },
 		"horizon_product_integrity_gating_check": nil,
 		"hubble":                                 none, "pipelines": Obj{"mrhf_see_more": none},
 		"linked_accounts_info":        Obj{"facebook_account": nil},

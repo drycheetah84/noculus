@@ -9,49 +9,6 @@ import (
 	"github.com/quest-private/meta-backend/internal/store"
 )
 
-func (x *exec) mediaObj(m store.Record) Obj {
-	uri := x.s.PublicBaseURL + "/media/" + url.PathEscape(m.ID)
-	size, _ := strconv.ParseInt(scalar(m.Data["size"]), 10, 64)
-	folder := m.Status == "FOLDER"
-	mime := scalar(m.Data["mime"])
-	o := Obj{"id": m.ID, "external_file_id": m.ID, "date_created": unix(m.CreatedAt), "is_folder": folder, "mime_type": mime, "mime_type_description": mime, "name": scalar(m.Data["name"]),
-		"size_in_bytes": size, "type": mediaType(mime, folder), "web_view_url": uri, "url": uri, "download_url": uri, "thumbnail_url": nil, "duration_ms": 0, "height": 0, "width": 0,
-		"is_uploaded": true, "source_item_key": scalar(m.Data["source_item_key"])}
-	if strings.HasPrefix(mime, "image/") {
-		o["thumbnail_url"] = uri
-	}
-	return o
-}
-
-func mediaType(mime string, folder bool) string {
-	switch {
-	case folder:
-		return "FOLDER"
-	case strings.HasPrefix(mime, "image/"):
-		return "IMAGE"
-	case strings.HasPrefix(mime, "video/"):
-		return "VIDEO"
-	}
-	return "FILE"
-}
-
-func (x *exec) media(u *store.User) []store.Record {
-	rs, err := x.s.Store.Records(x.ctx, "media", u.ID, "", 1000)
-	x.fail(err)
-	return rs
-}
-
-func (x *exec) mediaItems(u *store.User) Obj {
-	keys := x.strs("source_item_keys")
-	nodes := []Obj{}
-	for _, m := range x.media(u) {
-		if m.Status != "FOLDER" && (len(keys) == 0 || contains(keys, scalar(m.Data["source_item_key"]))) {
-			nodes = append(nodes, x.mediaObj(m))
-		}
-	}
-	return x.page(nodes)
-}
-
 // integrations exposes the user's own storage here as the one cloud drive.
 func (x *exec) integrations(u store.User) any {
 	files := func() any {
@@ -72,18 +29,18 @@ func (x *exec) integrations(u store.User) any {
 	return []Obj{{"provider": "OCULUS_PRIVATE", "display_name": "Private storage", "icon_url": nil, "is_provider_integration_eligible": true,
 		"connected_accounts": []Obj{{"__typename": "PrivateStorageAccount", "id": u.OculusID, "email": u.Email, "files": files,
 			"file": func() any {
-				m, err := x.s.Store.RecordByID(x.ctx, "media", x.str("file_id", "fileId"))
-				if !x.ok(err) || m.UserID != u.ID {
+				m, ok := x.ownMedia("file_id", "fileId")
+				if !ok {
 					return nil
 				}
 				return x.mediaObj(m)
 			},
 			"download_request": func() any {
-				m, err := x.s.Store.RecordByID(x.ctx, "media", x.str("file_id", "fileId"))
-				if !x.ok(err) || m.UserID != u.ID {
+				m, ok := x.ownMedia("file_id", "fileId")
+				if !ok || m.Status == "FOLDER" {
 					return nil
 				}
-				return Obj{"url": x.s.PublicBaseURL + "/media/" + m.ID, "headers": []Obj{}}
+				return Obj{"url": x.signed("/media/" + m.ID), "headers": []Obj{}}
 			},
 			"upload_request": func() any {
 				q := url.Values{"name": {x.str("file_name")}, "folder": {x.str("destination")}}

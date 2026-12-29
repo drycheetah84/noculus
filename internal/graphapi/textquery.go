@@ -642,6 +642,9 @@ func (x *exec) pick(v any, subs []selection, sparse bool, depth int) any {
 	}
 	for _, s := range subs {
 		c, ok := o[s.name]
+		if s.name == "client_mutation_id" && c == nil {
+			c, ok = x.str(s.name), true
+		}
 		if !ok || c == nil {
 			if !sparse {
 				out[s.alias] = nil

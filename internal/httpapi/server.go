@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -33,18 +34,23 @@ type Server struct {
 	StartedAt time.Time
 	mux       *http.ServeMux
 
+	logins  auth.Limiter // password sign-ins by account and address
+	pins    auth.Limiter // PIN checks by user, cast PINs by link
+	uploads keyLock
+
 	reqTotal     atomic.Uint64
 	inflight     atomic.Int64
 	mu           sync.Mutex
 	routeCounts  map[string]uint64
 	statusCounts map[int]uint64
 	graphCounts  map[string]uint64
+	unknownPaths map[string]bool
 }
 
 func New(cfg config.Config, st *store.Store, ah *auth.Service, authority *pki.Authority, bl *blob.Store, g *graphapi.Service, log *slog.Logger) *Server {
 	s := &Server{
 		Cfg: cfg, Store: st, Auth: ah, PKI: authority, Blob: bl, Graph: g, Log: log, StartedAt: time.Now(),
-		routeCounts: map[string]uint64{}, statusCounts: map[int]uint64{}, graphCounts: map[string]uint64{},
+		routeCounts: map[string]uint64{}, statusCounts: map[int]uint64{}, graphCounts: map[string]uint64{}, unknownPaths: map[string]bool{},
 	}
 	s.routes()
 	return s
@@ -93,6 +99,8 @@ func (s *Server) routes() {
 	// Horizon account REST compatibility (graph.oculus.com)
 	s.authCompatRoutes(mux)
 
+	s.deviceServiceRoutes(mux)
+
 	// Content delivery
 	mux.HandleFunc("GET /binaries/download/{id}", s.handleBinaryDownload)
 	mux.HandleFunc("HEAD /binaries/download/{id}", s.handleBinaryDownload)
@@ -114,6 +122,7 @@ func (s *Server) routes() {
 
 	// Admin API
 	s.adminRoutes(mux)
+	s.adminSDKRoutes(mux)
 
 	// Health / metrics
 	mux.HandleFunc("GET /healthz", s.handleHealth)
@@ -122,7 +131,7 @@ func (s *Server) routes() {
 }
 
 func (s *Server) Handler() http.Handler {
-	return s.middleware(s.mux)
+	return normalize(s.middleware(s.mux))
 }
 
 type statusWriter struct {
@@ -158,7 +167,11 @@ func requestID() string {
 func (s *Server) middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
-		ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+		limit := 5 * time.Minute
+		if longTransfer(r.URL.Path) {
+			limit = longTimeout
+		}
+		ctx, cancel := context.WithTimeout(ctx, limit)
 		defer cancel()
 		r = r.WithContext(ctx)
 		rid := r.Header.Get("X-Request-Id")
@@ -185,34 +198,24 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 				}
 			}
 			dur := time.Since(start)
-			s.recordRequest(r.URL.Path, sw.status)
+			s.recordRequest(r.Method, r.URL.Path, sw.status)
 			s.Log.Info("http_request", "request_id", rid, "method", r.Method, "path", r.URL.Path, "status", sw.status, "duration_ms", dur.Milliseconds(), "bytes_out", "-")
 		}()
 		next.ServeHTTP(sw, r)
 	})
 }
 
-func (s *Server) recordRequest(path string, status int) {
-	route := path
-	if strings.HasPrefix(route, "/binaries/download/") {
-		route = "/binaries/download/{id}"
-	} else if strings.HasPrefix(route, "/assets/download/") {
-		route = "/assets/download/{sha}"
-	} else if strings.HasPrefix(route, "/backups/download/") {
-		route = "/backups/download/{id}"
-	} else if strings.HasPrefix(route, "/ota/payload/") {
-		route = "/ota/payload/{id}"
-	} else if strings.HasPrefix(route, "/admin/v1/ota/releases/") {
-		route = "/admin/v1/ota/releases/{id}"
-	} else if strings.HasPrefix(route, "/admin/v1/devices/") {
-		route = "/admin/v1/devices/{...}"
-	} else if strings.HasPrefix(route, "/admin/v1/users/") {
-		route = "/admin/v1/users/{...}"
-	} else if strings.HasPrefix(route, "/admin/v1/apps/") {
-		route = "/admin/v1/apps/{...}"
+func (s *Server) recordRequest(method, path string, status int) {
+	// Label with the matched pattern: raw paths contain ids and would make the
+	// table grow without bound.
+	if _, pattern := s.mux.Handler(&http.Request{Method: method, URL: &url.URL{Path: path}, Host: "x"}); pattern != "" {
+		if _, p, ok := strings.Cut(pattern, " "); ok {
+			pattern = p
+		}
+		path = pattern
 	}
 	s.mu.Lock()
-	s.routeCounts[route]++
+	s.routeCounts[path]++
 	s.statusCounts[status]++
 	s.mu.Unlock()
 }

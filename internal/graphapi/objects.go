@@ -532,6 +532,7 @@ func (x *exec) selfFields(u store.User, st map[string]any, o Obj) {
 	o["notification_user_app_mediums_preferences"] = func() any { return x.notificationPrefs(u, "medium") }
 	o["horizon_saved_worlds"] = func() any { return x.savedWorlds(u) }
 	o["hwm_device"] = func() any { return x.managedDevice() }
+	legacyUserFields(x, u, st, o)
 	o["hmds"] = func() any {
 		if d, err := x.s.Store.DeviceByID(x.ctx, x.device); x.device != "" && x.ok(err) {
 			return conn([]Obj{{"id": d.ID, "serial": d.Serial, "device_type": d.Model}})

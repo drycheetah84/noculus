@@ -22,6 +22,7 @@ type Config struct {
 	SessionTTL        time.Duration
 	DeviceSessionTTL  time.Duration
 	MaxUploadBytes    int64
+	UserQuotaBytes    int64
 	RegistrationOpen  bool
 	RegistrationCode  string
 	MaxOTAUploadBytes int64
@@ -42,6 +43,7 @@ func Load() (Config, error) {
 		SessionTTL:        envDuration("META_SESSION_TTL", 30*24*time.Hour),
 		DeviceSessionTTL:  envDuration("META_DEVICE_SESSION_TTL", 90*24*time.Hour),
 		MaxUploadBytes:    envInt64("META_MAX_UPLOAD_BYTES", 4<<30),
+		UserQuotaBytes:    envInt64("META_USER_QUOTA_BYTES", 50<<30),
 		RegistrationOpen:  env("META_REGISTRATION_OPEN", "true") == "true",
 		RegistrationCode:  os.Getenv("META_REGISTRATION_CODE"),
 		MaxOTAUploadBytes: envInt64("META_MAX_OTA_UPLOAD_BYTES", 16<<30),

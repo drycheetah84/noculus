@@ -1,0 +1,198 @@
+package graphapi
+
+import (
+	"context"
+	"encoding/json"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/quest-private/meta-backend/internal/store"
+)
+
+func (w *world) post(token string, form url.Values) map[string]any {
+	w.t.Helper()
+	form.Set("access_token", token)
+	r := httptest.NewRequest("POST", "/graphql", strings.NewReader(form.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec := httptest.NewRecorder()
+	w.s.ServeHTTP(rec, r)
+	var out map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		w.t.Fatal(err)
+	}
+	return out
+}
+
+func (w *world) legacy(token, q string, input map[string]any) map[string]any {
+	b, _ := json.Marshal(map[string]any{"input": input})
+	return w.post(token, url.Values{"q": {q}, "query_params": {string(b)}})
+}
+
+func (w *world) doc(token, id string, vars map[string]any) map[string]any {
+	w.t.Helper()
+	b, _ := json.Marshal(vars)
+	out := w.post(token, url.Values{"doc_id": {id}, "variables": {string(b)}})
+	if out["errors"] != nil {
+		w.t.Fatalf("%s: %v", id, out["errors"])
+	}
+	return out
+}
+
+func TestFixedDocs(t *testing.T) {
+	w := newWorld(t)
+	known := map[string]bool{}
+	for _, op := range w.s.catalog {
+		for _, id := range op.IDs {
+			known[id[0]] = true
+		}
+	}
+	for id, text := range fixedDocs {
+		d, err := parseText(text, nil)
+		if err != nil {
+			t.Fatalf("%s: %v", id, err)
+		}
+		if known[id] || w.s.byDocID[id] != "" {
+			t.Errorf("%s is already served by the catalog", id)
+		}
+		for _, s := range d.sels {
+			if roots[s.name] == nil {
+				t.Errorf("%s: no resolver for %s", id, s.name)
+			}
+		}
+		if out := w.doc(w.ta, id, map[string]any{}); out["data"] == nil {
+			t.Errorf("%s: %v", id, out)
+		}
+	}
+}
+
+func TestLegacyQueries(t *testing.T) {
+	w := newWorld(t)
+	w.befriend(w.a, w.b)
+	out := w.legacy(w.ta, `me() { id, blocked_users { count, nodes { id } }, payment_account { stored_credit { id, balance }, digital_orders.is_completed(true).platform(ANDROID).orderby(most_recent) { nodes } }, device_secret }`, nil)
+	w.same(out, "me.id", w.a.OculusID)
+	w.same(out, "me.blocked_users", map[string]any{"count": 0, "nodes": []any{}})
+	w.same(out, "me.payment_account.digital_orders", map[string]any{"nodes": []any{}})
+	if s, _ := at(out, "me.device_secret").(string); s == "" {
+		t.Fatal("no device secret")
+	}
+	out = w.legacy(w.ta, `viewer() { user { alias, friends { count }, is_pin_set }, privacy_audience_options.privacy_concept(FRIENDS) as privacy_friends { edges { is_currently_selected, node { base_state } } } }`, nil)
+	w.same(out, "viewer.user", map[string]any{"alias": "alice", "friends": map[string]any{"count": 1}, "is_pin_set": false})
+	w.same(out, "viewer.privacy_friends.edges.0", map[string]any{"is_currently_selected": true, "node": map[string]any{"base_state": "ANYONE"}})
+	if len(w.legacy(w.ta, `viewer() { user { id } }`, nil)) != 1 {
+		t.Fatal("legacy replies must have a single entry")
+	}
+	out = w.legacy(w.ta, `Mutation A : B { set_device_owner(<input>) { client_mutation_id, user { id } } }`, map[string]any{"client_mutation_id": "m1"})
+	w.same(out, "set_device_owner", map[string]any{"client_mutation_id": "m1", "user": map[string]any{"id": w.a.OculusID}})
+	if out := w.legacy("", `me() { id }`, nil); out["error"] == nil {
+		t.Fatalf("anonymous: %v", out)
+	}
+	// Someone else's private data is never in reach of a query's author.
+	out = w.post(w.tb, url.Values{"doc": {`query($i: ID){ node(id: $i) { ... on User { alias email device_secret } } }`}, "variables": {`{"i":"` + w.a.OculusID + `"}`}})
+	w.same(out, "data.node", map[string]any{"alias": "alice", "email": nil, "device_secret": nil})
+}
+
+func TestPasswordChange(t *testing.T) {
+	w := newWorld(t)
+	other, _ := w.s.Auth.IssueUserToken(context.Background(), w.a.ID, "", "user", time.Hour)
+	change := func(tok, cur, next string) any {
+		in := map[string]any{"current_password": cur, "new_password": next, "new_password_confirm": next}
+		return at(w.legacy(tok, `Mutation P : R { user_password_change(<input>) { user { id } } }`, in), "user_password_change")
+	}
+	const old = "correct horse battery"
+	if change(w.ta, "wrong password", "another password") != nil || change(w.ta, old, "short") != nil || change(w.appToken(w.a), old, "another password") != nil {
+		t.Fatal("change was accepted")
+	}
+	if change(w.ta, old, "another password") == nil {
+		t.Fatal("change was refused")
+	}
+	if _, err := w.s.Auth.Resolve(context.Background(), other); err == nil {
+		t.Fatal("other sessions must end")
+	}
+	if _, err := w.s.Auth.Resolve(context.Background(), w.ta); err != nil {
+		t.Fatal("the changing session must survive")
+	}
+}
+
+func (w *world) addMedia(u store.User, key string, extra map[string]any) store.Record {
+	w.t.Helper()
+	d := map[string]any{"mime": "image/jpeg", "name": key + ".jpg", "size": 10, "source_item_key": key, "width": 200, "height": 100}
+	for k, v := range extra {
+		d[k] = v
+	}
+	r, err := w.st.PutRecord(context.Background(), store.Record{Kind: "media", UserID: u.ID, Status: "ACTIVE", Data: d}, 0)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return r
+}
+
+func TestGallery(t *testing.T) {
+	w := newWorld(t)
+	a := w.addMedia(w.a, "k1", nil)
+	w.addMedia(w.a, "k2", nil)
+	w.addMedia(w.b, "k1", nil)
+	const list = "data.viewer.account.photos_hub.filtered_media_items"
+	out := w.doc(w.ta, "28111976788498058", map[string]any{"first": 1})
+	w.same(out, list+".page_info.has_next_page", true)
+	out = w.doc(w.ta, "28111976788498058", map[string]any{"first": 1, "after": at(out, list+".page_info.end_cursor")})
+	w.same(out, list+".page_info.has_next_page", false)
+	w.same(out, list+".edges.0.node.source_item_key", "k1")
+	w.same(out, list+".edges.0.node.aspect_ratio", 2)
+	link, _ := at(out, list+".edges.0.node.screen_size_media_url").(string)
+	u, err := url.Parse(link)
+	if err != nil || u.Path != "/media/"+a.ID || !w.s.VerifySigned(context.Background(), u.Path, u.Query()) || w.s.VerifySigned(context.Background(), "/media/other", u.Query()) {
+		t.Fatalf("link %q", link)
+	}
+	w.doc(w.ta, "26903925259192274", map[string]any{"input": map[string]any{"source_item_keys": []string{"k1"}, "is_favorited": true}})
+	out = w.doc(w.ta, "28079025345070147", map[string]any{"sourceItemKeys": []string{"k1"}})
+	w.same(out, "data.viewer.account.photos_hub.search_media_items.edges.0.node.is_favorited", true)
+	w.same(w.doc(w.tb, "5550846531652495", map[string]any{"media_ids": []string{a.ID}}), "data.photos_hub_delete_media", []any{})
+	w.same(w.doc(w.ta, "5550846531652495", map[string]any{"media_ids": []string{a.ID}}), "data.photos_hub_delete_media", []any{map[string]any{"id": a.ID}})
+	w.same(w.doc(w.ta, "26500076239675426", nil), "data.viewer.account.photos_hub.pending_media_deletions.edges.0.node.source_item_key", "k1")
+}
+
+func TestBackupTransport(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	for _, serial := range []string{"SERIAL1", "OTHER"} {
+		if _, err := w.st.CreateBackup(ctx, store.CloudBackup{UserID: w.a.ID, AppID: w.app.ID, Size: 3, BlobPath: "blobs/ab/x", Metadata: []byte(`{"backup_type":"full","apk_version_code":"12","device_serial":"` + serial + `"}`)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	in := map[string]any{"package_name": "com.example.game", "device_serial": "SERIAL1"}
+	w.same(w.doc(w.ta, "8200611409976244", in), "data.xoc_apps_for_package_names", []any{map[string]any{"cloud_backup_enabled": true, "cloud_backup_rules": map[string]any{"excluded_file_paths": []any{}}}})
+	out := w.doc(w.ta, "9568737829816919", in)
+	w.same(out, "data.xoc_oculus_cloud_backup_for_restore.apk_version_code", 12)
+	w.same(w.doc(w.tb, "9568737829816919", in), "data.xoc_oculus_cloud_backup_for_restore", nil)
+	w.same(w.doc(w.ta, "26413050195007401", in), "data.xoc_delete_all_user_cloud_backups.deleted_count", 2)
+}
+
+func TestRemoteWipeStatus(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	dev, err := w.s.Auth.CreateDeviceSession(ctx, w.dev.ID, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status := func() any {
+		out := w.post(dev, url.Values{"doc": {`query WipeStatus { me { hwm_device { ... on HWMOculusDevice { serial persisted_config { remote_wipe_status } } } } }`}})
+		return at(out, "data.me.hwm_device.persisted_config.remote_wipe_status")
+	}
+	if s := status(); s != "NONE" {
+		t.Fatalf("status %v", s)
+	}
+	if _, err := w.st.PutRecord(ctx, store.Record{ID: "wipe:" + w.dev.ID, Kind: "remote_wipe", UserID: w.a.ID, Status: "PENDING"}, 0); err != nil {
+		t.Fatal(err)
+	}
+	if s := status(); s != "PENDING" {
+		t.Fatalf("status %v", s)
+	}
+	up := url.Values{"doc": {`mutation U($input: X!) { update_remote_wipe_status(request: $input) { persisted_config { remote_wipe_status } error } }`}, "variables": {`{"input":{"remote_wipe_status":"SUCCESS"}}`}}
+	w.same(w.post(dev, up), "data.update_remote_wipe_status", map[string]any{"error": nil, "persisted_config": map[string]any{"remote_wipe_status": "SUCCESS"}})
+	if w.post(w.ta, up)["errors"] == nil {
+		t.Fatal("only the headset may report")
+	}
+}

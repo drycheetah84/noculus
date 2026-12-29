@@ -179,6 +179,9 @@ func (s *Service) serveText(w http.ResponseWriter, r *http.Request, req *Request
 	}
 	w.Header().Set("X-Private-GraphQL-Operation", name)
 	if req.Legacy {
+		if a, ok := out["fetch_webrtc_handshake_for_id_legacy"]; ok {
+			out["cast_session_handshake"] = a // Horizon reads the answer under this name
+		}
 		s.writeJSON(w, http.StatusOK, out)
 		return
 	}
@@ -216,6 +219,9 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// a user return UNAUTHORIZED.
 	r = r.WithContext(s.withToken(r.Context(), req.AccessToken))
 
+	if req.Text == "" {
+		req.Text = fixedDocs[req.DocID]
+	}
 	if req.Text != "" {
 		s.serveText(w, r, req)
 		return

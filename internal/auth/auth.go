@@ -29,8 +29,9 @@ var ErrInvalidCredentials = errors.New("invalid credentials")
 var ErrUnauthorized = errors.New("unauthorized")
 
 type Service struct {
-	Store  *store.Store
+	Store   *store.Store
 	UserTTL time.Duration
+	checks  Limiter
 }
 
 func New(st *store.Store, userTTL time.Duration) *Service {
@@ -134,7 +135,14 @@ func (s *Service) Register(ctx context.Context, email, username, displayName, pa
 }
 
 func (s *Service) Login(ctx context.Context, email, password string) (store.User, string, error) {
+	password, err := s.openPassword(ctx, password)
+	if err != nil {
+		return store.User{}, "", err
+	}
 	u, err := s.Store.UserByEmail(ctx, email)
+	if errors.Is(err, store.ErrNotFound) {
+		u, err = s.Store.UserByUsername(ctx, email)
+	}
 	if err != nil {
 		return store.User{}, "", ErrInvalidCredentials
 	}
@@ -169,6 +177,13 @@ type Principal struct {
 	Kind     string
 	Token    string
 	AppID    string // application the token was issued to, "" for other tokens
+}
+
+// Delegated reports whether the token was handed to an application or a
+// headset rather than to the user. Such tokens must not change account
+// security, reach private files or be exchanged for other tokens.
+func (p *Principal) Delegated() bool {
+	return p.Kind == "app" || p.Kind == "app_device" || p.Kind == "device"
 }
 
 // Resolve validates an access token (user or device session) or an admin token.
@@ -233,12 +248,36 @@ func (s *Service) IssueAppToken(ctx context.Context, userID, deviceID, kind, app
 // ChangePassword verifies the current password, stores the new one and signs
 // every other session out. keepToken stays valid.
 func (s *Service) ChangePassword(ctx context.Context, u store.User, current, next, keepToken string) error {
-	if !VerifyPassword(u.PasswordHash, current) {
-		return ErrInvalidCredentials
+	if err := s.CheckPassword(ctx, u, current); err != nil {
+		return err
+	}
+	next, err := s.openPassword(ctx, next)
+	if err != nil {
+		return err
 	}
 	hash, err := HashPassword(next)
 	if err != nil {
 		return err
 	}
 	return s.Store.ChangePassword(ctx, u.ID, hash, HashToken(keepToken))
+}
+
+// ErrTooManyAttempts is returned while an account's password checks are blocked.
+var ErrTooManyAttempts = errors.New("too many attempts; try again later")
+
+// CheckPassword confirms the password of a signed-in user.
+func (s *Service) CheckPassword(ctx context.Context, u store.User, password string) error {
+	if !s.checks.Allow(u.ID) {
+		return ErrTooManyAttempts
+	}
+	password, err := s.openPassword(ctx, password)
+	if err != nil {
+		return err
+	}
+	if !VerifyPassword(u.PasswordHash, password) {
+		s.checks.Fail(u.ID)
+		return ErrInvalidCredentials
+	}
+	s.checks.Reset(u.ID)
+	return nil
 }

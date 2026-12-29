@@ -58,7 +58,9 @@ func run() error {
 		return fmt.Errorf("blob store init: %w", err)
 	}
 	g := graphapi.NewService(st, ah, authority, bl, logger, cfg.PublicBaseURL)
+	g.OpenRegistration = cfg.RegistrationOpen && cfg.RegistrationCode == ""
 	api := httpapi.New(cfg, st, ah, authority, bl, g, logger)
+	go api.RunJanitor(ctx)
 
 	srv := &http.Server{
 		Addr:              cfg.ListenAddr,

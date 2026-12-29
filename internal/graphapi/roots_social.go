@@ -71,15 +71,12 @@ func (x *exec) saveNames(u *store.User, username, display string) bool {
 }
 
 func (x *exec) savePhoto(u *store.User) {
-	uri := x.str("uri", "profile_photo_uri")
-	if !strings.HasPrefix(uri, x.s.PublicBaseURL+"/media/") {
-		uri = "" // only pictures hosted here; never point other clients at a foreign URL
+	// Only pictures hosted here: never point other clients at a foreign URL.
+	id := x.str("oid", "profile_photo_id", "photo_id", "media_id")
+	if p, ok := strings.CutPrefix(x.str("uri", "profile_photo_uri"), x.s.PublicBaseURL+"/media/"); ok {
+		id, _, _ = strings.Cut(p, "?")
 	}
-	if uri == "" {
-		if m, err := x.s.Store.RecordByID(x.ctx, "media", x.str("oid", "profile_photo_id", "photo_id", "media_id")); err == nil && m.UserID == u.ID {
-			uri = x.s.PublicBaseURL + "/media/" + m.ID
-		}
-	}
+	uri := x.publish(id)
 	if uri == "" {
 		x.unresolved("profile photo")
 		return
@@ -210,8 +207,8 @@ var socialRoots = map[string]rootFunc{
 	"premade_profile_photos":        constant(conn(nil)),
 	"user_profile_background_change_temporary": authed(func(x *exec, u *store.User) any {
 		if h := x.str("temporary_file_handle"); h != "" {
-			if m, err := x.s.Store.RecordByID(x.ctx, "media", h); err == nil && m.UserID == u.ID {
-				x.setState(u.ID, "background", map[string]any{"type": "IMAGE", "uri": x.s.PublicBaseURL + "/media/" + m.ID, "color": "#1C2B33"})
+			if uri := x.publish(h); uri != "" {
+				x.setState(u.ID, "background", map[string]any{"type": "IMAGE", "uri": uri, "color": "#1C2B33"})
 			}
 		}
 		return Obj{"user": x.userObj(*u)}

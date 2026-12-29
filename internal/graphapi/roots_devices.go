@@ -109,7 +109,7 @@ func (x *exec) invite(u *store.User) any {
 func (x *exec) managedDevice() any {
 	m, err := x.s.hwmDeviceObject(x.ctx)
 	x.fail(err)
-	return raw(m)
+	return raw(x.legacyDevice(m))
 }
 
 func (x *exec) launchObj(r store.Record) Obj {

@@ -692,7 +692,10 @@ func (s *Store) DeleteRecord(ctx context.Context, kind, user, id string) (bool, 
 }
 
 func (s *Store) PurgeExpiredRecords(ctx context.Context) (int64, error) {
-	t, err := s.Pool.Exec(ctx, `DELETE FROM records WHERE expires_at < now()`)
+	// Files of expired uploads are handed to the blob collector.
+	t, err := s.Pool.Exec(ctx, `WITH gone AS (DELETE FROM records WHERE expires_at < now() RETURNING data)
+		INSERT INTO records(id,kind,subject,status,data) SELECT DISTINCT 'release:'||(data->>'sha256'),'blob_release',data->>'sha256','',jsonb_build_object('path',data->>'path')
+		FROM gone WHERE data->>'sha256' <> '' AND data->>'path' <> '' ON CONFLICT DO NOTHING`)
 	return t.RowsAffected(), err
 }
 
