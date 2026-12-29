@@ -205,12 +205,15 @@ func (s *Service) serveRelay(w http.ResponseWriter, r *http.Request, doc relayOp
 }
 
 func (s *Service) writeOpError(w http.ResponseWriter, err error, op, docID string) {
+	var refused *apiError
 	w.Header().Set("X-Private-GraphQL-Operation", op)
 	switch {
 	case errors.Is(err, auth.ErrUnauthorized):
 		s.writeGraphQLError(w, http.StatusOK, "UNAUTHORIZED", "Authentication required", op)
 	case errors.Is(err, store.ErrNotFound):
 		s.writeGraphQLError(w, http.StatusOK, "NOT_FOUND", "Object not found", op)
+	case errors.As(err, &refused):
+		s.writeGraphQLError(w, http.StatusOK, "REFUSED", refused.message, op)
 	case errors.Is(err, errQueryTooLarge):
 		s.writeGraphQLError(w, http.StatusOK, "BAD_REQUEST", err.Error(), op)
 	default:

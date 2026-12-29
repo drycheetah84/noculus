@@ -3,6 +3,7 @@ package httpapi
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"net/url"
 	"strings"
@@ -142,5 +143,95 @@ func TestVideoEvidence(t *testing.T) {
 	}
 	if r := w.call("GET", "/ping?access_token=bad", "", nil); r.code != 401 {
 		t.Fatalf("ping with a bad token: %d", r.code)
+	}
+}
+
+// A signed-out headset scans the code of a signed-in phone. The phone's user
+// must type the number that the headset shows before the headset gets a token.
+func TestHeadsetScansPhoneCode(t *testing.T) {
+	w := newWorld(t)
+	dt, err := w.s.Auth.CreateDeviceSession(context.Background(), w.dev.ID, time.Hour)
+	must(t, err)
+	const (
+		detailDoc = "24641819458831105"
+		acceptDoc = "25811896535163700"
+		verifyDoc = "26015258061408237"
+	)
+	start := func() (string, map[string]any) {
+		r := w.call("POST", "/api/v1/me/headset-codes", w.tb, map[string]any{})
+		if r.code/100 != 2 || r.str("code") == "" || r.str("frl_account_id") != w.b.OculusID {
+			t.Fatalf("code: %d %s", r.code, r.raw)
+		}
+		return r.str("code"), map[string]any{"frl_account_id": w.b.OculusID, "code": r.str("code")}
+	}
+	gql := func(token, doc, field string, in map[string]any) map[string]any {
+		t.Helper()
+		b, _ := json.Marshal(map[string]any{"input": in})
+		r := w.call("POST", "/graphql", token, url.Values{"doc_id": {doc}, "variables": {string(b)}})
+		d, _ := r.j["data"].(map[string]any)
+		o, _ := d[field].(map[string]any)
+		if o == nil {
+			t.Fatalf("%s: %d %s", field, r.code, r.raw)
+		}
+		return o
+	}
+	detail := func(in map[string]any) map[string]any {
+		return gql(dt, detailDoc, "oculus_device_fetch_login_nonce_detail", in)
+	}
+	accept := func(in map[string]any) map[string]any {
+		return gql(dt, acceptDoc, "hw_device_accept_login_nonce", in)
+	}
+	verify := func(token string, in map[string]any) map[string]any {
+		return gql(token, verifyDoc, "hw_device_verify_login_nonce", in)
+	}
+
+	code, in := start()
+	if d := detail(in); d["status"] != "CREATED" {
+		t.Fatalf("detail: %v", d)
+	}
+	if v := verify(dt, in); v["token"] != nil {
+		t.Fatal("token before the headset claimed the code")
+	}
+	a := accept(in)
+	confirm, _ := a["code"].(string)
+	if a["nonce_status"] != "ACCEPTED" || len(confirm) != 6 {
+		t.Fatalf("accept: %v", a)
+	}
+	if again := accept(in); again["nonce_status"] == "ACCEPTED" {
+		t.Fatal("two headsets claimed one code")
+	}
+	if v := verify(dt, in); v["token"] != nil {
+		t.Fatal("token before the phone confirmed")
+	}
+	if r := w.call("POST", "/api/v1/me/headset-codes/"+code, w.ta, map[string]any{"confirmation_code": confirm}); r.code == 200 {
+		t.Fatal("another user confirmed the code")
+	}
+	if r := w.call("POST", "/api/v1/me/headset-codes/"+code, w.tb, map[string]any{"confirmation_code": confirm}); r.code != 200 {
+		t.Fatalf("confirm: %d %s", r.code, r.raw)
+	}
+	if d := detail(in); d["status"] != "ACCEPTED" {
+		t.Fatalf("detail: %v", d)
+	}
+	if v := verify("", in); v["token"] != nil {
+		t.Fatal("a different client got the token")
+	}
+	tok, _ := verify(dt, in)["token"].(string)
+	p, err := w.s.Auth.Resolve(context.Background(), tok)
+	must(t, err)
+	if p.User == nil || p.User.ID != w.b.ID || p.DeviceID != w.dev.ID {
+		t.Fatalf("principal: %+v", p)
+	}
+	if v := verify(dt, in); v["token"] != nil {
+		t.Fatal("code used twice")
+	}
+
+	// A wrong number ends the attempt.
+	code, in = start()
+	accept(in)
+	if r := w.call("POST", "/api/v1/me/headset-codes/"+code, w.tb, map[string]any{"confirmation_code": "x"}); r.code == 200 {
+		t.Fatal("wrong number accepted")
+	}
+	if v := verify(dt, in); v["token"] != nil {
+		t.Fatal("token after a wrong number")
 	}
 }

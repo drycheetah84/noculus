@@ -12,9 +12,11 @@ import (
 	_ "image/gif" // registers the decoder
 	"image/jpeg"
 	"image/png"
+	"html/template"
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/quest-private/meta-backend/internal/auth"
@@ -300,6 +302,9 @@ func (s *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
 	case id == "avatar":
 		serveAvatar(w, rest)
 		return
+	case id == "link":
+		s.handleMediaLink(w, r, rest)
+		return
 	case id == "shared":
 		sh, err := s.Store.RecordByID(ctx, "media_share", rest)
 		if err != nil {
@@ -336,6 +341,44 @@ func (s *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
 	w.Header().Set("Cache-Control", "private, max-age=86400")
 	s.serveBlob(w, r, path, name, typ, m.CreatedAt)
+}
+
+var mediaLinkPage = template.Must(template.New("link").Parse(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Shared from a headset</title><style>body{margin:0;padding:16px;background:#111;color:#eee;font:16px system-ui,sans-serif}h1{font-size:20px}
+main{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr))}img,video{width:100%;border-radius:8px}</style>
+<h1>Shared from a headset</h1><main>{{range .}}{{if .Video}}<video controls preload="metadata" src="{{.URL}}"></video>{{else}}<a href="{{.URL}}"><img alt="Shared picture" loading="lazy" src="{{.URL}}"></a>{{end}}{{end}}</main></html>`))
+
+// handleMediaLink shows the files of one link made in the headset's gallery.
+func (s *Server) handleMediaLink(w http.ResponseWriter, r *http.Request, id string) {
+	ctx := r.Context()
+	link, err := s.Store.RecordByID(ctx, "media_link", id)
+	if err != nil {
+		writeAPIError(w, http.StatusNotFound, "this link has expired or was removed", "NotFound", 404)
+		return
+	}
+	type item struct {
+		URL   string
+		Video bool
+	}
+	items := []item{}
+	ids, _ := link.Data["media_ids"].([]any)
+	for _, v := range ids {
+		m, err := s.Store.RecordByID(ctx, "media", asStringAny(v))
+		if err != nil || m.UserID != link.UserID {
+			continue // deleted since
+		}
+		u, err := s.Graph.SignedURL(ctx, "/media/"+url.PathEscape(m.ID))
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		items = append(items, item{u, strings.HasPrefix(asStringAny(m.Data["mime"]), "video/")})
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src http: https:; media-src http: https:")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("Cache-Control", "private, no-store")
+	_ = mediaLinkPage.Execute(w, items)
 }
 
 // serveAvatar draws a plain head-and-shoulders picture whose colour depends

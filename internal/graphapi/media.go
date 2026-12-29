@@ -89,6 +89,27 @@ func mediaType(mime string, folder bool) string {
 	return "FILE"
 }
 
+const mediaLinkLife = 30 * 24 * time.Hour
+
+// shareMedia makes a page at /media/link/{id} that shows the chosen files to
+// anybody who has the address, for 30 days or until the owner removes it.
+func (x *exec) shareMedia(u *store.User) any {
+	ids := []string{}
+	for _, id := range x.strs("media_ids") {
+		if m, err := x.s.Store.RecordByID(x.ctx, "media", id); x.ok(err) && m.UserID == u.ID && m.Status != "FOLDER" && len(ids) < maxPage {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	r, err := x.s.Store.PutRecord(x.ctx, store.Record{ID: randomHex(16), Kind: "media_link", UserID: u.ID, Status: "ACTIVE", Data: map[string]any{"media_ids": ids}}, mediaLinkLife)
+	if !x.ok(err) {
+		return nil
+	}
+	return Obj{"link_sharing_id": r.ID, "link_sharing_url": x.s.link("/media/link/"+r.ID, nil)}
+}
+
 func (x *exec) media(u *store.User) []store.Record {
 	rs, err := x.s.Store.Records(x.ctx, "media", u.ID, "", maxMediaList)
 	x.fail(err)
@@ -279,6 +300,14 @@ func (x *exec) favoriteMedia(u *store.User) any {
 }
 
 var mediaRoots = map[string]rootFunc{
+	"photos_hub_enable_quest_media_link_sharing": authed(func(x *exec, u *store.User) any { return x.shareMedia(u) }),
+	"photos_hub_remove_quest_media_link_sharing": authed(func(x *exec, u *store.User) any {
+		id := x.str("link_sharing_id")
+		_, err := x.s.Store.DeleteRecord(x.ctx, "media_link", u.ID, id)
+		x.fail(err)
+		return Obj{"id": id}
+	}),
+	"xfb_ph_oculus_gallery_sync_subscribe": noService, // the gallery also reloads on its own
 	"photos_hub_delete_media": authed(func(x *exec, u *store.User) any {
 		out := []Obj{}
 		for _, id := range x.strs("media_ids", "media_id") {

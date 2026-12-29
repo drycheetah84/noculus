@@ -77,12 +77,12 @@ func (x *exec) appObj(a store.App) Obj {
 		"can_submit_in_app_feedback": false, "can_access_feature_keys": []any{},
 		"icon_image": icon, "icon": icon, "icon_foreground_image": icon, "icon_background_image": nil, "cover_square_image": icon, "icon_image_for_deeplink_target": icon,
 		"cover_landscape_image": hero, "medium_landscape_image": hero, "small_landscape_image": hero, "thumbnail": hero, "hero_image": hero, "landscape_image_for_deeplink_target": hero,
-		"supported_input_devices_list": []Obj{{"tag": "OCULUS_TOUCH"}, {"tag": "HAND_TRACKING"}},
+		"supported_input_devices_list": []Obj{{"tag": "OCULUS_TOUCH", "name": "Touch controllers"}, {"tag": "HAND_TRACKING", "name": "Hand tracking"}},
 		"organization":                 Obj{"id": a.ID, "name": a.DeveloperName},
 		"iarc_cert":                    nil, "is_demo_of": nil, "environment_source": nil, "latest_active_try_before_you_buy_offer": nil,
 		"bundle_items": conn(nil), "platform_services": nil,
 		"ordered_dimensions": []Obj{{"dimension_key": "APP_USE", "untranslated_display_name": a.Category}},
-			}
+	}
 	o["grouping"], o["application_grouping"] = func() any { return x.groupingObj(o) }, func() any { return x.groupingObj(o) }
 	bin := func() any {
 		if b := x.latestBinary(a); b != nil {
@@ -116,6 +116,9 @@ func (x *exec) appObj(a store.App) Obj {
 	}
 	o["viewer_release_channel"] = func() any { return x.channelObj(a, x.appChannel(a.ID)) }
 	o["release_channels"] = func() any { return conn([]Obj{x.channelObj(a, "LIVE")}) }
+	if x.relay {
+		x.storeFields(a, m, o)
+	}
 	return o
 }
 
@@ -198,7 +201,7 @@ func (x *exec) binaryFull(a store.App, b store.Binary) Obj {
 	}
 	o := Obj{"__typename": "AndroidBinary", "id": b.ID, "package_name": b.PackageName, "version": b.Version, "version_name": b.Version, "version_code": b.VersionCode,
 		"size": b.Size, "download_size": strconv.FormatInt(b.Size, 10), "required_space": b.Size * 2, "sha256": b.SHA256, "checksum_hash": b.SHA256,
-		"uri": uri, "download_uri": uri, "fallback_uris": []string{uri}, "file_name": b.PackageName + ".apk", "release_date": unix(b.CreatedAt),
+		"uri": uri, "download_uri": uri, "fallback_uris": []string{uri}, "file_name": b.PackageName + ".apk", "release_date": unix(b.CreatedAt), "created_date": unix(b.CreatedAt), "is_debuggable": false, "total_installed_space": b.Size * 2,
 		"can_use_external_storage": true, "is_update_required": false, "target_android_sdk_version": 32, "head_tracking": "ALLOW_6DOF", "permissions": perms,
 		"apk_cert_signature": m["apk_cert_signature"], "encrypted_binary": nil, "compression_patch": nil, "obb_binary": nil, "environment_metadata": nil,
 		"dependency_configs": conn(nil), "shader_blob_v0": conn(nil), "shader_blob_final": conn(nil),

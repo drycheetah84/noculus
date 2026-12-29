@@ -43,6 +43,7 @@ type privacySetting struct{ key, def, name, desc string }
 var privacySettings = []privacySetting{
 	{"ACTIVE_STATUS", "ON", "Active status", "Show when you are online"},
 	{"CURRENT_ACTIVITY", "FOLLOWERS", "Current activity", "Who can see what you are doing"},
+	{"RICH_PRESENCE", "FOLLOWERS", "Activity details", "Who can see details about what you are doing"},
 	{"PRESENCE", "FOLLOWERS", "Presence", "Who can see your presence"},
 	{"BIDIRECTIONAL_FOLLOWER_JOINABILITY", "ON", "Joinability", "Let people you follow who follow you back join you"},
 	{"OC_VR_PRIVATE_PROFILE", "OFF", "Private profile", "Approve people before they can follow you"},
@@ -76,7 +77,8 @@ func (x *exec) privacyList(uid string, keys ...string) Obj {
 		if len(keys) > 0 && !contains(keys, p.key) {
 			continue
 		}
-		nodes = append(nodes, Obj{"key": p.key, "name": p.name, "description": p.desc, "selected_value": x.privacy(uid, p.key), "count": 0, "additional_info": ""})
+		nodes = append(nodes, Obj{"key": p.key, "name": p.name, "description": p.desc, "selected_value": x.privacy(uid, p.key), "count": 0, "additional_info": "",
+			"explanation": p.desc, "options": privacyOptions(p.key, p.def), "additional_setting_previews": []Obj{}})
 	}
 	return conn(nodes)
 }
@@ -310,7 +312,7 @@ func (x *exec) userObj(u store.User) Obj {
 	o["profile_background"] = Obj{"background_type": stateString(bg, "type", "COLOR"), "contextual_color": stateString(bg, "color", "#1C2B33"), "uri": stateString(bg, "uri", "")}
 	o["vr_profile_avatar_background"] = image(stateString(bg, "uri", ""))
 	expr := Obj{"emotes": Obj{"pinned": nil}, "full_body_idle": nil}
-	o["avatar_v3"] = Obj{"__typename": "XRAvatarV3", "profile_shot": photo, "avatar_picture_uri": photo, "profile_expressions": expr,
+	o["avatar_v3"] = Obj{"__typename": "XRAvatarV3", "id": u.OculusID + ":avatar", "revision": nil, "profile_shot": photo, "avatar_picture_uri": photo, "profile_expressions": expr,
 		"oculus_people_tab_expressions": Obj{"idle_avatar": nil, "static_avatar": pic}, "messaging": Obj{"stickers": conn(nil)}, "show_off_backgrounds": conn(nil)}
 	o["current_avatar_v3"] = o["avatar_v3"]
 	o["avatar_pfp_editor_image"] = Obj{"avatar_headshot_uri": photo}
@@ -366,6 +368,12 @@ func (x *exec) userObj(u store.User) Obj {
 	o["together_app_user"] = Obj{"current_world": "", "oc_voice_channel": stateString(st, "voice_channel", ""), "oc_parental_controls_enabled_for_voice_channel": false}
 	if self {
 		x.selfFields(u, st, o)
+	}
+	if x.relay {
+		if self {
+			x.storeUser(u, st, o)
+		}
+		x.setupUserFields(u, st, self, o)
 	}
 	return o
 }

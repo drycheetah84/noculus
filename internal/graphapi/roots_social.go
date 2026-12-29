@@ -99,7 +99,7 @@ var socialRoots = map[string]rootFunc{
 		})}
 	}),
 	"xoc_unfollow_list": authed(func(x *exec, u *store.User) any {
-		return Obj{"unfollowed": x.forEachTarget(u, []string{"followed_users", "followed_user", "target_user_id", "user_ids"}, func(t store.User) bool {
+		return Obj{"unfollowed": x.forEachTarget(u, []string{"followed_users", "followed_user", "followed", "target_user_id", "user_ids"}, func(t store.User) bool {
 			_, err := x.s.Store.RemoveEdge(x.ctx, u.ID, t.ID, store.EdgeFollow)
 			return x.ok(err)
 		})}
@@ -207,7 +207,12 @@ var socialRoots = map[string]rootFunc{
 	}),
 	"update_duplicate_alias_status": authed(func(x *exec, u *store.User) any { return Obj{"user": x.userObj(*u)} }),
 	"user_profile_photo_change":     authed(func(x *exec, u *store.User) any { x.savePhoto(u); return x.viewerResult() }),
-	"premade_profile_photos":        constant(conn(nil)),
+	"premade_profile_photos": func(x *exec) any {
+		if x.relay {
+			return []Obj{}
+		}
+		return conn(nil)
+	},
 	"user_profile_background_change_temporary": authed(func(x *exec, u *store.User) any {
 		if h := x.str("temporary_file_handle"); h != "" {
 			if uri := x.publish(h); uri != "" {
@@ -313,7 +318,7 @@ var socialRoots = map[string]rootFunc{
 			subject = t.ID
 		}
 		r, _ := x.put("abuse_report", u.ID, subject, "RECEIVED", map[string]any{"reason": x.str("report_reason", "reason"), "entrypoint": x.str("entrypoint", "source"), "session_id": x.str("session_id")})
-		return Obj{"user_abuse_report": Obj{"id": r.ID}}
+		return Obj{"user_abuse_report": Obj{"__typename": "UserAbuseReport", "id": r.ID}}
 	}),
 	"create_messenger_abuse_report": authed(func(x *exec, u *store.User) any {
 		t := x.target("reportee", "reportee_id")
@@ -322,7 +327,7 @@ var socialRoots = map[string]rootFunc{
 			subject = t.ID
 		}
 		r, _ := x.put("abuse_report", u.ID, subject, "RECEIVED", map[string]any{"reason": x.str("reason"), "entrypoint": x.str("source"), "thread": x.str("thread")})
-		return Obj{"messenger_abuse_report": Obj{"id": r.ID}}
+		return Obj{"messenger_abuse_report": Obj{"__typename": "MessengerAbuseReport", "id": r.ID}}
 	}),
 	"xoc_in_app_feedback_create": authed(func(x *exec, u *store.User) any {
 		r, _ := x.put("feedback", u.ID, x.str("app_id"), "RECEIVED", map[string]any{"description": x.str("description"), "version": x.str("app_binary_version")})
@@ -400,6 +405,9 @@ func (x *exec) node(id string) any {
 	}
 	if o := x.travelTarget(id); o != nil {
 		return o
+	}
+	if x.relay {
+		return x.storeNode(id)
 	}
 	return nil
 }

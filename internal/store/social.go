@@ -755,3 +755,8 @@ func (s *Store) UserOnDevice(ctx context.Context, device, user string) (bool, er
 	err := s.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM devices WHERE id=$1 AND user_id=$2::uuid) OR EXISTS(SELECT 1 FROM device_users WHERE device_id=$1 AND user_id=$2::uuid)`, device, user).Scan(&ok)
 	return ok, err
 }
+
+func (s *Store) SetPartyJoinPolicy(ctx context.Context, party, policy string) error {
+	_, err := s.Pool.Exec(ctx, `UPDATE parties SET join_policy=$2 WHERE id=$1`, party, policy)
+	return err
+}

@@ -313,7 +313,7 @@ var groupRoots = map[string]rootFunc{
 	}),
 	"party_cancel_invite": authed(func(x *exec, u *store.User) any {
 		p, ok := x.party()
-		t := x.target("user_to_uninvite")
+		t := x.target("user_to_uninvite", "uninvited_user_id")
 		if !ok || t == nil {
 			return nil
 		}

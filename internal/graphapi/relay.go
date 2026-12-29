@@ -103,7 +103,17 @@ var relay = func() relayCatalog {
 
 // interfaces lists which concrete types implement the interfaces that the
 // documents test for. Types not listed are matched by the fields they have.
-var interfaces = map[string][]string{}
+var interfaces = map[string][]string{
+	"AppStoreItem":           {"Application", "IAPItem", "AppItemBundle"},
+	"AppStoreSection":        {"AppStoreCuratedSection"},
+	"InAppPurchasableItem":   {"IAPItem"},
+	"ItemWithContentRating":  {"Application", "IAPItem", "AppItemBundle"},
+	"WishlistableItem":       {"Application", "IAPItem"},
+	"XFBMVMDisplayUnit":      {"Application", "IAPItem", "AppItemBundle"},
+	"SdkUser":                {"User"},
+	"VRProfile":              {"User"},
+	"VRProfileWithFollowers": {"User"},
+}
 
 type relayRun struct {
 	*exec
@@ -120,7 +130,7 @@ func (s *Service) runRelay(ctx context.Context, op relayOp, req *Request) (any, 
 		vars[k] = v
 	}
 	r := &relayRun{exec: s.newExec(ctx, op.Name, req), vars: vars, missing: map[string]bool{}}
-	r.args = flattenArgs(vars)
+	r.args, r.relay = flattenArgs(vars), true
 	rootType := strings.ToUpper(op.Kind[:1]) + op.Kind[1:]
 	fs := newFields()
 	r.collect(fs, op.Set, rootType, nil)
@@ -255,7 +265,9 @@ func (r *relayRun) object(o Obj, sets []int, typ string) map[string]any {
 		}
 		v, ok := o[f.sel.Name]
 		if !ok {
-			r.missing[typ+"."+f.sel.Name] = true
+			if name := typ + "." + f.sel.Name; !absentFields[name] {
+				r.missing[name] = true
+			}
 			out[k] = r.absent(f)
 			continue
 		}

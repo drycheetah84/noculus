@@ -37,6 +37,10 @@ type exec struct {
 	state   map[string]map[string]any
 	unknown []string
 	emitted int // objects emitted by a text query
+
+	relay    bool // answering a React Native app
+	listed   []store.App
+	reviewed map[string][]store.Record
 }
 
 // maxDepth bounds recursion through cyclic objects (user -> party -> user).

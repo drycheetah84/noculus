@@ -264,20 +264,12 @@ var deviceRoots = map[string]rootFunc{
 	"xhw_vr_lockscreen_content": constant([]Obj{}), // the lock screen falls back to its built-in art
 
 	// A nonce shown on the headset is approved from a signed-in session.
-	"hw_device_accept_login_nonce": authed(func(x *exec, u *store.User) any {
-		n := x.str("nonce", "login_nonce")
-		if n == "" {
-			return x.unresolved("nonce")
+	"hw_device_accept_login_nonce": func(x *exec) any {
+		if x.relay { // a signed-out headset that has scanned a phone's code
+			return x.claimHeadsetCode()
 		}
-		r, err := x.s.Store.RecordByID(x.ctx, "login_nonce", n)
-		if !x.ok(err) || r.Status != "PENDING" {
-			return nil
-		}
-		r.Status, r.Data["approved_by"] = "APPROVED", u.ID
-		_, err = x.s.Store.PutRecord(x.ctx, r, 5*time.Minute)
-		x.fail(err)
-		return success
-	}),
+		return acceptLoginNonce(x)
+	},
 	"hw_device_register_push_token": authed(func(x *exec, u *store.User) any {
 		tok := x.str("push_token", "token", "device_token")
 		if tok == "" {
@@ -289,7 +281,7 @@ var deviceRoots = map[string]rootFunc{
 	}),
 	"oculus_device_state_update": authed(func(x *exec, u *store.User) any {
 		x.setState(u.ID, "device_state."+x.device, x.args)
-		return success
+		return Obj{"success": true, "device_state_id": firstNonEmpty(x.device, u.OculusID)}
 	}),
 	"viewer_set_device_preferences": authed(func(x *exec, u *store.User) any {
 		x.setState(u.ID, "device_preferences", x.args)
@@ -464,3 +456,19 @@ func (x *exec) wifiSalt() any {
 	}
 	return Obj{"id": r.ID, "salt": r.Data["salt"]}
 }
+
+// acceptLoginNonce lets a signed-in headset approve a sign-in elsewhere.
+var acceptLoginNonce = authed(func(x *exec, u *store.User) any {
+	n := x.str("nonce", "login_nonce")
+	if n == "" {
+		return x.unresolved("nonce")
+	}
+	r, err := x.s.Store.RecordByID(x.ctx, "login_nonce", n)
+	if !x.ok(err) || r.Status != "PENDING" {
+		return nil
+	}
+	r.Status, r.Data["approved_by"] = "APPROVED", u.ID
+	_, err = x.s.Store.PutRecord(x.ctx, r, 5*time.Minute)
+	x.fail(err)
+	return success
+})

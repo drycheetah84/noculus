@@ -53,13 +53,23 @@ func (x *exec) pendingNotifications(u store.User) Obj {
 	x.fail(err)
 	nodes := []Obj{}
 	for _, r := range rs {
-		if r.Status != "PENDING" {
-			continue
+		if r.Status == "PENDING" {
+			nodes = append(nodes, x.notificationObj(r))
 		}
-		nodes = append(nodes, Obj{"id": r.ID, "ndid": r.ID, "uuid": r.ID, "xnotif_type": r.Subject, "rendered_notification": Obj{"title": scalar(r.Data["title"]), "message": scalar(r.Data["message"]),
-			"deeplink_uri": scalar(r.Data["deeplink"]), "action_display_type": nil, "actions": []Obj{}, "destination": nil, "extra_data": nil}})
 	}
 	return x.page(nodes)
+}
+
+func (x *exec) notificationObj(r store.Record) Obj {
+	o := Obj{"id": r.ID, "ndid": r.ID, "uuid": r.ID, "xnotif_type": r.Subject, "rendered_notification": Obj{"title": scalar(r.Data["title"]), "message": scalar(r.Data["message"]),
+		"deeplink_uri": scalar(r.Data["deeplink"]), "action_display_type": nil, "actions": []Obj{}, "destination": nil, "extra_data": nil}}
+	if x.relay {
+		o["notification_type"], o["send_time"], o["seen_state"], o["notification_request"] = r.Subject, unix(r.CreatedAt), "UNSEEN_AND_UNREAD", nil
+		if r.Status != "PENDING" {
+			o["seen_state"] = "SEEN_AND_READ"
+		}
+	}
+	return o
 }
 
 func (x *exec) notificationPrefs(u store.User, kind string) Obj {
@@ -160,7 +170,7 @@ var serviceRoots = map[string]rootFunc{
 			at, _ := strconv.ParseInt(scalar(m["time"]), 10, 64)
 			out = append(out, Obj{"consent_type": k, "state": scalar(m["state"]), "decision_time": at})
 		}
-		return Obj{"updated_rl_xdevice_decisions": out}
+		return Obj{"updated_rl_xdevice_decisions": out, "consent_ui_from_type": []Obj{}, "is_federated_analytics_disabled": true, "is_in_hand_body_tracking_jurisdiction": false}
 	}),
 	"set_rl_xdevice_consent": authed(func(x *exec, u *store.User) any {
 		kind, state := x.str("consent_type", "type"), x.str("state", "consent_state", "decision")
@@ -213,14 +223,14 @@ var serviceRoots = map[string]rootFunc{
 	}),
 	"xfrlm_update_neutral_age_gate":                         constant(success),
 	"xfrlm_update_dob_reconciliation_completed":             constant(success),
-	"xfb_youth_platform":                                    constant(Obj{"viewer": Obj{"supervised_user_data": nil}}),
-	"family_ask_for_access":                                 noService,
+	"xfb_youth_platform":                                    constant(Obj{"viewer": Obj{"id": "youth_platform", "supervised_user_data": nil, "should_viewer_see_feta_supervision": false}}),
+	"family_ask_for_access":                                 authed(func(x *exec, u *store.User) any { return x.askForApp(u) }),
 	"family_send_share_to_smartphone_notification":          noService,
 	"xfb_feta_teen_headset_invitation_create":               noService,
 	"xoc_parco_invitation_create":                           noService,
 	"xoc_create_parco_screen_time":                          noService,
 	"xoc_create_parco_screen_time_bundle":                   noService,
-	"xfb_oc_parent_managed_consent_request_creation":        constant(Obj{"success": false}),
+	"xfb_oc_parent_managed_consent_request_creation":        constant(Obj{"success": false, "error_message": "Family supervision isn't available on this server.", "request": nil}),
 	"xfb_oc_horizon_world_access_parsu_request_creation_v2": noService,
 	"xoc_salsa_setting_change_request_create":               noService,
 	"xoc_update_managed_user_settings": authed(func(x *exec, u *store.User) any {
@@ -304,8 +314,24 @@ var serviceRoots = map[string]rootFunc{
 		return Obj{"destination": Obj{"id": id}}
 	}),
 
-	"fx_identity_management":                       constant(Obj{"identities_and_central_identities": Obj{"linked_identities_to_pci": []Obj{}}}),
-	"fxcal_settings":                               constant(Obj{"node": Obj{"all_linked_accounts_with_ob_ids": []Obj{}}}),
+	"fx_identity_management": func(x *exec) any {
+		ids := Obj{"id": "identities", "linked_identities_to_pci": []Obj{}, "business_identities": []Obj{}, "personal_central_identities": []Obj{}}
+		return Obj{"identities_and_central_identities": ids, "identities_and_central_identities_for_vr_nux_mux_upsell": ids, "can_see_business_identities": false,
+			"validate_username_v3": func() any {
+				code, msg := x.usernameStatus(x.str("username"))
+				return Obj{"status_code": code, "error_message": msg}
+			}}
+	},
+	"fxcal_settings": func(x *exec) any {
+		o := Obj{"all_linked_accounts_with_ob_ids": []Obj{}}
+		if x.relay {
+			o["__typename"] = "XFBFXSettingsAutoFollow"
+			if x.str("selected_node_id") == "DISCOVERABILITY_CONTROLS" {
+				o["__typename"] = "XFBFXSettingsDiscoverabilityControls"
+			}
+		}
+		return Obj{"node": o}
+	},
 	"employee_social_banner":                       constant(Obj{"show_banner": false}),
 	"xoc_horizon_instance_precheck":                constant(Obj{"can_join": false, "blockees_in_world": []Obj{}, "error": nil, "route_uri": nil}),
 	"xoc_genai_background_prompt":                  constant(Obj{"suggestions": []Obj{}}),

@@ -7,7 +7,8 @@ import (
 )
 
 // roots maps every top-level response field to its resolver.
-var roots = mergeRoots(viewerRoots, socialRoots, groupRoots, appRoots, deviceRoots, serviceRoots, mediaRoots, legacyRoots)
+var roots = mergeRoots(viewerRoots, socialRoots, groupRoots, appRoots, deviceRoots, serviceRoots, mediaRoots, legacyRoots,
+	setupRoots, storeRoots, reportRoots, avatarRoots)
 
 func mergeRoots(ms ...map[string]rootFunc) map[string]rootFunc {
 	out := map[string]rootFunc{}
@@ -225,7 +226,7 @@ func (x *exec) viewerObj() any {
 	}
 	invites := func() any { return x.receivedInvites(*u) }
 	none := conn(nil)
-	return Obj{"__typename": "Viewer", "id": u.OculusID, "viewer_id": u.OculusID, "user": self, "user1P": self, "user1_p": self,
+	o := Obj{"__typename": "Viewer", "id": u.OculusID, "viewer_id": u.OculusID, "user": self, "user1P": self, "user1_p": self,
 		"user_or_blocked_user": target, "blockees": func() any { return x.page(x.users(x.s.Store.EdgeTargets(x.ctx, u.ID, store.EdgeBlock))) },
 		"people_you_may_know": suggest, "recently_met": met, "recently_met_oculus_party": met, "recently_met_groups": none,
 		"joinable_users": joinable, "joinable_invites": invites, "travel_invites_for_category": invites,
@@ -257,6 +258,10 @@ func (x *exec) viewerObj() any {
 		"horizon_saved_worlds":        func() any { return x.savedWorlds(*u) },
 		"avatar":                      func() any { return x.userObj(*u)["avatar_v3"] },
 	}
+	if x.relay {
+		x.storeViewer(u, o)
+	}
+	return o
 }
 
 func (x *exec) recentlyMet(uid string) ([]store.User, error) {
