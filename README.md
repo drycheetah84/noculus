@@ -8,31 +8,25 @@ This service is designed to sit behind a normal HTTPS reverse proxy on your own 
 
 ## What is implemented
 
-- **GraphQL persisted-query router** (`GET/POST /graphql`)
-  - Dispatches by `client_doc_id` / `doc_id` / `doc` + `X-FB-Friendly-Name` / `fb_api_req_friendly_name`
-  - Parses AppSafety-style JSON bodies (`doc_id`, JSON-string `variables`, `access_token`) and Horizon/OCMS-style form/JSON bodies (`client_doc_id`, `variables`, headers)
-  - Embeds the **98 operations** extracted from persisted-query maps shipped in `AppSafety`, `DeviceAuthServer`, `Horizon`, `OCMS`, `IdentityManagement`, `RLTrustService`
-  - Records every unknown/unimplemented operation in Postgres (`unknown_graphql_operations`) with doc id, friendly name, app hint, variables
-- **DeviceAuthServer protocol** (`graph.facebook-hardware.com` paths)
-  - `POST /ota_request`, `POST /login_request`, `POST /register`, `POST /login`, `GET /ping`
-  - RSA-SHA256 challenge/signature verification, chain validation against the private root CA, device registration, opaque device access tokens (`dva_…`)
-  - Private device PKI: root CA + intermediate CA creation, device certificate issuance (CSR or generated RSA-3072), CRL signing (`/pki/root.pem`, `/pki/intermediate.pem`, `/pki/crl`)
-- **Identity / accounts**
-  - `POST /api/v1/auth/register`, `/login`, `/logout`, `GET /api/v1/me`, `GET /api/v1/apps`
-  - Argon2id passwords, opaque user tokens (`omu_…`), session management in Postgres
-- **Store / catalog / library (OCMS handlers)**
-  - Real database-backed handlers for `ActiveEntitlements`, `ExpiredEntitlements`, `AppStoreItems`, `AppsForPackageNames`, `AppBinaryCombinedQuery`, `DefaultApps*`, `DeviceManifest`, `ReleaseChannelsQuery`, `GetQ4bConsentedApps`, cloud backups (`GetUserCloudBackups`, `FetchUserCloudBackup`, `DeleteUserCloudBackup`, `RestoreCloudBackupToDevice`) and more
-- **Binary/asset/backup delivery**
-  - Content-addressed blob store with atomic writes, path traversal protection, HTTP Range support
-  - `GET /binaries/download/{id}`, `GET /assets/download/{sha}`, `GET /backups/download/{id}` (authenticated)
-- **OS update delivery (OSUpdater)**
-  - `GET /firmware_ota_update` release check (per-device channels, incremental/full selection) and `GET /ota/payload/{id}` ranged payload streaming for `update_engine`
-  - Upload an A/B OTA zip once; payload offset/size/properties are derived from the package
-- **Admin HTTP API** (Bearer `META_ADMIN_TOKEN`)
-  - Create/list users, create/list apps, multipart APK binary upload, grant/revoke entitlements, multipart OTA release upload, feature flags, list unknown GraphQL operations
-- **Telemetry sinks** (`/logging_client_events`, Parfait upload paths, package part ingest)
-- **Operations**: JSON logs (`slog`), request IDs, timeouts, panic recovery, Prometheus-style `/metrics`, `/healthz`, `/readyz`, graceful shutdown
-- **Deployment**: Dockerfile (distroless, non-root), docker-compose with PostgreSQL 17, `.env.example`
+Everything the stock system apps of firmware 53145330037100520 were found to call has an answer. What that means, and what it doesn't:
+
+| Area | Covered |
+|---|---|
+| Native apps' GraphQL | 524 persisted operations, plus hard-coded doc ids and text queries. Replies follow the shapes recovered from the decompiled readers. 23 of the 524 are shipped but unused by any app. |
+| React Native apps' GraphQL (Store, gallery, first-time setup, system dialogs, avatar editor) | All 513 operations. `TestRelayDocuments` fails if an app reads a field that has neither data nor an entry in `relay_absent.go`. |
+| Platform SDK (`graph.oculus.com/...`) | Users, friends, achievements, leaderboards, challenges, purchases, groups, presence, invites, notifications |
+| Accounts | Sign-up, encrypted password login, PIN, sign-in by code (`/device`), sign-in by scanning a phone's code, several users per headset |
+| Social | Follows, blocks, privacy, groups, parties, messages, presence, reports |
+| Files | Gallery, sharing by link, cloud drive, app backups, bug reports, crash logs, resumable uploads |
+| Device | Device certificates and remote provisioning, AppSafety, managed-device calls, casting signalling, OS updates and system app updates |
+| Admin API | Users, apps, APKs, entitlements, OTA releases, reports, app requests, coverage list (`GET /admin/v1/operations`) |
+
+Not possible or deliberately absent:
+
+- **No payments.** Apps marked `free` can be taken from the headset's Store; all others are handed out by the administrator. Purchases answer with a readable error.
+- **Meta-only services** answer "unavailable" instead of pretending: Horizon Worlds, avatar assets (the editor shows a notice), Facebook/Instagram linking, two-factor codes, work accounts, encrypted-message backup, Meta's phone app push.
+- **Live updates.** GraphQL subscriptions return one reply, and there is no MQTT push. Clients see changes at their next request.
+- **Not yet tried on a physical headset.** Everything was derived from the firmware and tested against this server only. A few mutation argument names couldn't be recovered; when one arrives under an unknown name the server logs it as `unresolved`.
 
 ## Quick start
 
@@ -67,6 +61,12 @@ curl -sS -X POST https://api.example.com/admin/v1/apps \
   -H 'Content-Type: application/json' \
   -d '{"package_name":"com.example.homebrew","display_name":"Homebrew Demo","category":"Games","version":"1.0.0","version_code":1}'
 
+# Let everybody take it from the headset's Store. Metadata keys are merged; null removes one.
+curl -sS -X PATCH https://api.example.com/admin/v1/apps/APP_ID \
+  -H "Authorization: Bearer $META_ADMIN_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"description":"A demo","metadata":{"free":true,"screenshots":["https://..."]}}'
+
 # Upload its APK (app id from response)
 curl -sS -X POST https://api.example.com/admin/v1/apps/APP_ID/binaries \
   -H "Authorization: Bearer $META_ADMIN_TOKEN" \
@@ -81,10 +81,31 @@ curl -sS -X POST https://api.example.com/admin/v1/ota/releases \
   -H "Authorization: Bearer $META_ADMIN_TOKEN" \
   -F channel=stable -F payload=@ota.zip
 
+# Reports from users, requests for apps, and which operations are served
+curl -sS https://api.example.com/admin/v1/reports -H "Authorization: Bearer $META_ADMIN_TOKEN"
+curl -sS https://api.example.com/admin/v1/app-requests -H "Authorization: Bearer $META_ADMIN_TOKEN"
+curl -sS https://api.example.com/admin/v1/operations -H "Authorization: Bearer $META_ADMIN_TOKEN"
+
 # Watch which GraphQL operations the headset calls that are not implemented yet
 curl -sS https://api.example.com/admin/v1/unknown-operations \
   -H "Authorization: Bearer $META_ADMIN_TOKEN"
 ```
+
+### App metadata
+
+| Key | Effect |
+|---|---|
+| `free` | anybody can take the app from the Store |
+| `coming_soon`, `early_access` | shown in the Store; a coming app can't be taken yet |
+| `short_description`, `screenshots`, `trailer_url`, `trailer_thumbnail`, `languages`, `headsets` | Store page |
+| `website_url`, `privacy_policy_url`, `terms_url` | links on the Store page |
+| `system_update` | the headset's updater installs this APK between OS updates, also when it isn't installed yet. The APK needs the signature the headset expects. |
+| `update_channel`, `reboot_required` | limit a system update to one OTA channel; restart after it |
+
+### Signing a headset in
+
+- The headset shows a code; the user opens `https://<server>/device` on any browser, signs in and types it.
+- Or a companion app calls `POST /api/v1/me/headset-codes` and shows the result as a QR code. The headset then shows six digits, which the app sends to `POST /api/v1/me/headset-codes/{code}` as `confirmation_code`.
 
 ## Repository layout
 
@@ -97,19 +118,22 @@ internal/auth/            Argon2id password hashing, opaque session tokens
 internal/pki/             private root/intermediate CA, device cert issuance, CRL, challenge signature verification
 internal/blob/            content-addressed blob store
 internal/ota/             OSUpdater release-check protocol: fields parser, OTA package inspection, release selection
-internal/graphapi/        persisted-query registry, request parsing, handlers
+internal/graphapi/        GraphQL for native and React Native apps, text queries, Platform SDK
 internal/httpapi/         HTTP server, middleware, DeviceAuth endpoints, admin/public APIs, metrics
 docs/PROTOCOL.md          reverse-engineered protocol notes
-docs/ROADMAP.md           completion checklist
+docs/ROADMAP.md           what is left
+tools/firmware/           scripts that extract the React Native documents from the OTA
 ```
 
 ## Development
 
 ```bash
 go vet ./...
-go test ./...
+META_TEST_DATABASE_URL='postgres://postgres@localhost:5432/postgres?sslmode=disable' go test ./...
 ```
+
+Without `META_TEST_DATABASE_URL` the tests that need PostgreSQL are skipped. Each of them makes its own database and drops it again.
 
 ## Protocol extraction provenance
 
-All protocol details in this repository were derived offline from APKs already on the device under `../extracted` and `../reverse` (JADX decompilation of `AppSafety`, `DeviceAuthServer`, `Horizon`, `OCMS`, `IdentityManagement`, `RLTrustService`). Persisted-query doc ids come verbatim from each APK's `assets/*_client_persist_ids.json`.
+Everything here was derived offline from the Quest 3 OTA (firmware 53145330037100520): JADX decompilation of the system apps, their `*_client_persist_ids.json` assets, and the Hermes bytecode of the six React Native bundles. No Meta code or assets are included.

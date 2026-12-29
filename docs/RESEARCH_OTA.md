@@ -91,7 +91,7 @@ Implemented in `internal/ota` (pure protocol logic) and `internal/httpapi/ota.go
 - `GET /firmware_ota_update` — parses `fields`, resolves the device from the `device-access-token`
   header (`META_OTA_REQUIRE_DEVICE_TOKEN`, default on), picks the device's release channel
   (`devices.ota_channel`, default `stable`) and returns `{update_interval, ota:[...]}`.
-  Train checks return `{update_interval, app_update: []}`.
+  Train checks list the apps with `system_update` in their metadata.
 - Selection: same device type; strictly newer `target_version` (or exactly `requested_version`);
   an incremental only when `base_version == version` and `full_update_only` is unset;
   `delay_in_days` hides younger releases; highest target wins, incremental before full;
@@ -129,7 +129,6 @@ package's `FILE_HASH`.
 
 ### Still open
 
-1. Train checks (`app_update`) always return an empty list; the exact train selector strings were
-   not located in this build.
-2. Starlet/accessory check (`paired_headset_*`) is not implemented.
-3. Not yet exercised on a physical headset.
+1. The accessory check is answered from releases uploaded for its `device_type`; no accessory
+   package was available to try it with, and `paired_headset_challenge` is ignored.
+2. Not yet exercised on a physical headset.

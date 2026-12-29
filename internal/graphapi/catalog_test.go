@@ -33,7 +33,7 @@ func TestCatalogCoverage(t *testing.T) {
 	n := map[string]int{}
 	for _, st := range s.CatalogStatus() {
 		n[st.Served]++
-		if st.Served == "none" && len(s.catalog[st.Name].Shape) > 0 {
+		if st.Served == "none" {
 			t.Errorf("%s: no resolver for %v", st.Name, st.Missing)
 		}
 		if st.Served != "resolver" && st.Served != "handler" {

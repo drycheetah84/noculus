@@ -120,7 +120,7 @@ func loadCatalog() map[string]catalogOp {
 type CatalogStatus struct {
 	Name    string   `json:"name"`
 	Apps    []string `json:"apps"`
-	Served  string   `json:"served"` // handler | resolver | partial | none
+	Served  string   `json:"served"` // handler, resolver, partial, unused (no app calls it or reads its reply) or none
 	Missing []string `json:"missing_roots,omitempty"`
 }
 
@@ -142,6 +142,9 @@ func (s *Service) CatalogStatus() []CatalogStatus {
 			sort.Strings(st.Missing)
 			if n == 0 {
 				st.Served = "none"
+				if len(op.Shape) == 0 {
+					st.Served = "unused"
+				}
 			} else if len(st.Missing) > 0 {
 				st.Served = "partial"
 			}

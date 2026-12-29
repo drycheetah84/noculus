@@ -19,7 +19,7 @@ Two client shapes are observed:
    - `GraphQLQueryConstants` documents GraphQL query snippets: `ITEM_CORE_ATTRIBUTES` with fields like `id, display_name, category, latest_supported_binary {id, package_name, version, version_code, uri, size, obb_binary}`, `cover_square_image`, `cover_landscape_image`, `is_viewer_entitled`, `entitlement {id, last_used, signed_token(machine_id: $machine_id)}`.
 
 ### Extracted operation catalogue
-98 unique operations across 8 persisted-query files (no doc id collisions). See `internal/graphapi/registry_gen.go`.
+524 operations of the native apps, with the response shape their readers expect: `internal/graphapi/catalog.json`. The first 98 are also listed in `registry_gen.go`.
 Examples:
 - Horizon/Identity: `UserAccountQuery`, `CapabilitiesQuery`, `IsSalsaQuery`, `FetchHorizonProfileIdentitySyncedQuery`, MVAN/age-gate operations
 - OCMS: `ActiveEntitlements`, `ExpiredEntitlements`, `AppStoreItems`, `AppsForPackageNames`, `AppBinaryCombinedQuery`, `AssetFilesListQuery`, `AssetListAndBinaryIdQuery`, `GetUserCloudBackups`, `FetchUserCloudBackup`, `DeleteUserCloudBackup`, `RestoreCloudBackupToDevice`, `DeviceManifest`, `SyncDeviceManifest`, `ReleaseChannelsQuery`, `GetQ4bConsentedApps`
@@ -181,12 +181,26 @@ Hard-coded GraphQL doc ids (`POST /graphql?doc_id=<id>`, form field `variables`)
 | `6404102409618114` | profile access token | `data{profile_id, app_id}` | `xfr_create_profile_token{profile_tokens:[{access_token}]}` (exactly one) |
 | `8761145840604822` | set device owner | `input{}` | ignored by the client |
 
-Not implemented (found, shapes only partly read): `/verify_pin`, `/change_pin`, `/pwd_key_fetch`,
-`/two_factor_*`, `/login_checkpoint_verify`, `/resend_delta_pin`, `/auth/create_session_for_app`
-(Facebook SSO), the Facebook password login (`/auth/login`, `/check_approved_machine`,
-`/{user_id}/twofacsms`), linked-account queries (`6262844507176497`, `26177746651838639`,
-`6196868850440176`, `27563134690000003`) and the legacy text queries sent as `q=`
-(`me() { device_secret }`, `RegisterHmd`, `ClaimActivationBundle`).
-
 Tokens minted by these calls are ordinary opaque user sessions (`omu_…`). A device token can read as
 its owner but cannot be exchanged for a user token.
+
+## React Native apps — implemented
+
+The bundles of AvatarEditor, FirstTimeNux, HzOSGallery, Integrity, Store are Hermes bytecode with compiled Relay documents. `tools/firmware/relay_extract.py` and `relay_compile.py` turn them into `internal/graphapi/relay.json.gz` (513 operations).
+
+- Request: `POST /graphql`, form fields `doc_id`, `variables`, `access_token`. Reply: `{"data": ..., "extensions": {"is_final": true}}`.
+- Relay needs `__typename` on every object behind an abstract type, and `__isX` markers for interfaces.
+- The Store draws a tile or shelf only if its `rendering_strategy` has a `__typename` it knows, such as `XOCExploreModularStoryRenderingStrategy`.
+- `offer:<app>`, `section:<name>`, `shelf:<kind>:<query>`, `wish:<app>`, `review:<app>:<user>` and `order:<app>` are ids made up by this server and accepted by `node`.
+
+## First sign-in of a headset — implemented
+
+| Call | Purpose |
+|---|---|
+| `POST /device/login` | returns `user_code`, `device_code`, `verification_uri` |
+| `POST /device/login_status` | polled with `device_code` until the user approved |
+| `oculus_device_fetch_login_nonce_detail`, `hw_device_accept_login_nonce`, `hw_device_verify_login_nonce` | sign-in with a scanned code; the token is given out once, to the headset that scanned it, after the phone confirmed the number |
+
+## System app updates — implemented
+
+`GET /firmware_ota_update?fields=update_interval,app_update.os_build_number(..){..}` lists plain APKs. The updater compares `version_code` with the installed package and also installs packages that are missing. `train_id` and `train_version` are read as numbers. A paired accessory uses the `ota` edge with `paired_headset_*` arguments and its own `device_type`; upload its package with that device type.
