@@ -80,8 +80,9 @@ func TestRegistryIntegrity(t *testing.T) {
 	}
 	seen := map[string]bool{}
 	all := append(append(append([]OpMeta{}, BuiltinOperations...), AppSafetyOperations...), OSUpdaterOperations...)
-	if len(all) != 112 {
-		t.Fatalf("expected 112 total operations, got %d", len(all))
+	all = append(all, AuthOperations...)
+	if len(all) != 117 {
+		t.Fatalf("expected 117 total operations, got %d", len(all))
 	}
 	for _, op := range all {
 		if op.Name == "" || op.ClientDocID == "" {
@@ -118,8 +119,8 @@ func TestRegistryIntegrity(t *testing.T) {
 	if s.HasHandler("MvanSomeMadeUpOperation") {
 		t.Fatal("unexpected handler")
 	}
-	if got := s.Metrics().HandledOps; got < 112 {
-		t.Fatalf("expected at least 112 handled operations, got %d", got)
+	if got := s.Metrics().HandledOps; got < 117 {
+		t.Fatalf("expected at least 117 handled operations, got %d", got)
 	}
 }
 

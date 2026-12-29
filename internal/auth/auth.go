@@ -203,3 +203,23 @@ func NewAPIKeyHex() string {
 	_, _ = rand.Read(b)
 	return hex.EncodeToString(b)
 }
+
+// IssueUserToken mints an additional opaque access token for an existing user,
+// optionally bound to a device. kind labels what the token was issued for
+// ("app", "device_scoped", "profile", "frl"); it resolves like any user session.
+func (s *Service) IssueUserToken(ctx context.Context, userID, deviceID, kind string, ttl time.Duration) (string, error) {
+	if userID == "" {
+		return "", ErrUnauthorized
+	}
+	if ttl <= 0 {
+		ttl = s.UserTTL
+	}
+	raw, h, err := newRawToken("omu_")
+	if err != nil {
+		return "", err
+	}
+	if err := s.Store.CreateSession(ctx, h, userID, deviceID, kind, time.Now().Add(ttl)); err != nil {
+		return "", err
+	}
+	return raw, nil
+}

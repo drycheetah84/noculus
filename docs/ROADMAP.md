@@ -26,7 +26,7 @@ Status legend: `[x]` done, `[~]` partial/stub, `[ ]` todo.
 - [~] RLTrust consent flows: permissive empty handlers present; events/decisions persistence pending
 - [x] DeviceAuth remote provisioning (`/remote_provisioning_registration_request`, `/remote_provisioning_register`) including DRK/DI3 challenge package formats (server-side JWT flow; private OTA must pin `ServerPubPEM` as `FRL_EUREKA_SERVER_KEY` and DI3 evidence is accepted structurally)
 - [~] Device Auth token extension + `/ping` validation semantics (ping responds ok; token extension/TTL refresh not yet enforced)
-- [ ] Public account-manager (Android `AccountManager`) compatibility layer for `auth.meta.com` / OAuth login flow
+- [~] Account login compatibility layer (REST + auth doc ids done; see Checkpoint 4)
 - [ ] `UserServer2` profile/avatar sync handlers
 - [ ] Cloud backup upload endpoint (currently metadata/list/fetch/delete only; upload path needs capture)
 - [x] OTA delivery: `/firmware_ota_update` release check + ranged payload serving (see Checkpoint 4)
@@ -46,7 +46,9 @@ Status legend: `[x]` done, `[~]` partial/stub, `[ ]` todo.
 - [~] 9 further persisted operations found in `Store.apk` / `HorizonPlatformProviders.apk` (notification targets, quick promotions, app attestation) are registered by name only (`PendingOperations`); response shapes not yet reversed
 - [ ] Train (`app_update`) releases and accessory (`paired_headset_*`) checks
 - [ ] On-device validation of the OTA flow
-- [ ] AccountManager / OAuth compatibility layer (`auth.meta.com`, `/oauth2/v4/token`, `/device_scoped_user_access_token`)
+- [x] Horizon account REST layer: `/login`, `/logout`, `/authenticate_application`, `/device_scoped_user_access_token`, `/accounts_logout`, `/user_heartbeat` + 5 hard-coded auth doc ids (see `docs/PROTOCOL.md`)
+- [ ] Remaining account calls: PIN (`/verify_pin`, `/change_pin`), two-factor, linked accounts, legacy `q=` text queries; `/oauth2/v4/token` is Google account linking only and is out of scope
+- [ ] Android `AccountManager`-side behaviour not yet validated on a headset
 
 ## Checkpoint 3 — OTA build pipeline
 - [ ] Linux build script: full OTA → `payload_dumper` → ext4 unpack → patch URLs/CA roots → unified signing key re-sign all system apps → rebuild `vbmeta_system` → `ota_from_target_files` package

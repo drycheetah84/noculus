@@ -64,7 +64,7 @@ func (s *Server) routes() {
 	mux.HandleFunc("POST /ota_request", s.handleOTARequestChallenge)
 	mux.HandleFunc("POST /login_request", s.handleLoginRequestChallenge)
 	mux.HandleFunc("POST /register", s.handleDeviceRegister)
-	mux.HandleFunc("POST /login", s.handleDeviceLogin)
+	mux.HandleFunc("POST /login", s.handleLoginDispatch)
 	mux.HandleFunc("POST /remote_provisioning_registration_request", s.handleRemoteProvisioningChallengeRequest)
 	mux.HandleFunc("POST /remote_provisioning_register", s.handleRemoteProvisioningRegister)
 	// Server signing public key used for JWT packages (OTA patch anchor for
@@ -89,6 +89,9 @@ func (s *Server) routes() {
 	mux.HandleFunc("POST /api/v1/auth/logout", s.handleLogout)
 	mux.HandleFunc("GET /api/v1/me", s.handleMe)
 	mux.HandleFunc("GET /api/v1/apps", s.handlePublicApps)
+
+	// Horizon account REST compatibility (graph.oculus.com)
+	s.authCompatRoutes(mux)
 
 	// Content delivery
 	mux.HandleFunc("GET /binaries/download/{id}", s.handleBinaryDownload)

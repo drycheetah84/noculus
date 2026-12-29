@@ -17,6 +17,12 @@ import (
 
 func (s *Service) registerHandlers() {
 	h := map[string]HandlerFunc{
+		// Horizon account control (hard-coded doc ids)
+		"OcPingSession":                   hOcPingSession,
+		"OcUplevelProfileTokenToFrlToken": hOcUplevelToken,
+		"OcGetAppId":                      hOcGetAppId,
+		"MtCreateProfileToken":            hMtCreateProfileToken,
+		"SetDeviceOwner":                  hSetDeviceOwner,
 		// OSUpdater
 		"OTAClientEventCheckpoint": hOTAClientEventCheckpoint,
 		// Identity / Horizon

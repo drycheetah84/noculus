@@ -58,7 +58,7 @@ func NewService(st *store.Store, ah *auth.Service, authority *pki.Authority, bl 
 		Store: st, Auth: ah, PKI: authority, Blob: bl, Log: log, PublicBaseURL: strings.TrimRight(publicBaseURL, "/"),
 		handlers: map[string]HandlerFunc{}, byName: map[string]OpMeta{}, byDocID: map[string]string{}, seenOps: map[string]int64{},
 	}
-	for _, ops := range [][]OpMeta{BuiltinOperations, AppSafetyOperations, OSUpdaterOperations, PendingOperations} {
+	for _, ops := range [][]OpMeta{BuiltinOperations, AppSafetyOperations, OSUpdaterOperations, AuthOperations, PendingOperations} {
 		for _, op := range ops {
 			s.byName[op.Name] = op
 			if op.ClientDocID != "" {

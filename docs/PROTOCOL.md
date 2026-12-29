@@ -151,3 +151,42 @@ From `DeviceAuth.drkRegisterChallengeRequest`, `DeviceCert.createRegistrationCha
 - Standard OkHttp pin string `sha256/...` not found in scanned JARs/APKs/native libs.
 - `CertificatePinner` classes and native `verify_pin` symbols exist across many apps (Horizon, OCMS, AppSafety, DeviceAuthServer, etc.).
 - Implementation strategy: patch base URLs in an OTA to a domain with a valid public CA certificate (Let's Encrypt); OkHttp `CertificatePinner` is host-specific so a new hostname with no configured pins is normally unpinned. Custom native pin checks must be verified/patched per build. The stock DeviceAuthServer/AppSafety pinning factories (`FbCertificatePinnerFactory.create(Build.TIME)`) require URL/CA/pin analysis during OTA build; device trust anchors can be replaced with the private root CA.
+
+## Horizon account login (`Horizon.apk`, firmware 53145330037100520) — implemented
+
+Read from `com.oculus.horizon.api.ApiServiceInterface`, `com.oculus.auth.api.AuthMethods`,
+`com.oculus.auth.control.net.{OcMethods,MtMethods}` and `com.oculus.horizon.platform.PresenceManager`
+(Retrofit 1 + Gson). `Authorization` is `OAuth <token>`; the logged-out token is `OC|<app id>|<login token>`
+(optionally `OC|<app id>|<login token>|{"device_access_token":"..."}`).
+
+| Call | Request | Response |
+|---|---|---|
+| `POST /login` | JSON `{email, password, fb_access_token}` | `LoginResponse {access_token, uid}` |
+| `POST /logout` | JSON `{device_id}` | `{success: bool}` |
+| `POST /authenticate_application` | form `app_id, package_name, push_token, app_signer, app_installer, app_version, device_scoped` | `LoginResponse` |
+| `POST /device_scoped_user_access_token` | form `device_access_token, device_serial` | `LoginResponse` |
+| `POST /accounts_logout` | — | `{success: "true"}` (String) |
+| `POST /user_heartbeat?current_status=ONLINE` | form `app_id_override, launch_type, push_token, ...` | `{seconds_until_next_call_due: long, users_to_ping: []}` |
+
+`POST /login` is shared with DeviceAuthServer's certificate login (different stock host); the server
+dispatches on the presence of `device_certificate`/`signed_challenge`.
+
+Hard-coded GraphQL doc ids (`POST /graphql?doc_id=<id>`, form field `variables`):
+
+| doc_id | Purpose | Variables | Response (`data.`) |
+|---|---|---|---|
+| `5475470739195385` | ping session | `data{is_primary_user, version_name, device_serial}` | `xoc_ping_session{was_session_terminated}` |
+| `7425457234211071` | uplevel profile token | — | `xoc_uplevel_profile_token_to_frl_token{frl_account_id, frl_token, frl_user_id}` |
+| `5770661926333638` | get app id | — | `viewer{app_id}` |
+| `6404102409618114` | profile access token | `data{profile_id, app_id}` | `xfr_create_profile_token{profile_tokens:[{access_token}]}` (exactly one) |
+| `8761145840604822` | set device owner | `input{}` | ignored by the client |
+
+Not implemented (found, shapes only partly read): `/verify_pin`, `/change_pin`, `/pwd_key_fetch`,
+`/two_factor_*`, `/login_checkpoint_verify`, `/resend_delta_pin`, `/auth/create_session_for_app`
+(Facebook SSO), the Facebook password login (`/auth/login`, `/check_approved_machine`,
+`/{user_id}/twofacsms`), linked-account queries (`6262844507176497`, `26177746651838639`,
+`6196868850440176`, `27563134690000003`) and the legacy text queries sent as `q=`
+(`me() { device_secret }`, `RegisterHmd`, `ClaimActivationBundle`).
+
+Tokens minted by these calls are ordinary opaque user sessions (`omu_…`). A device token can read as
+its owner but cannot be exchanged for a user token.
