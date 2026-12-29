@@ -297,6 +297,14 @@ func (s *Server) handleDeviceLogin(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// handlePing answers connectivity checks. With a token it also tells the
+// headset whether that token is still good.
 func (s *Server) handlePing(w http.ResponseWriter, r *http.Request) {
+	if s.requestToken(r) != "" {
+		if _, err := s.principalFromRequest(r); err != nil {
+			writeAPIError(w, http.StatusUnauthorized, "invalid access token", "OAuthException", 190)
+			return
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"success": true})
 }

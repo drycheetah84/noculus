@@ -58,6 +58,9 @@ func (x *exec) forEachTarget(u *store.User, keys []string, f func(t store.User) 
 
 var aliasRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{1,28}[A-Za-z0-9]$`)
 
+// ValidAlias reports whether a name may be used as a username.
+func ValidAlias(name string) bool { return aliasRE.MatchString(name) }
+
 func (x *exec) saveNames(u *store.User, username, display string) bool {
 	x.fail(x.s.Store.UpdateUserNames(x.ctx, u.ID, username, display))
 	if x.err != nil {

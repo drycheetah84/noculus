@@ -33,6 +33,7 @@ import (
 var uploadNamespaces = map[string]bool{
 	"photoshub_upload_media": true, "frl_photoshub_video_upload": true, "photoshub_upload_media_frl": true, "frl_photoshub_video_upload_frl": true,
 	"oculus_cloud_storage": false, "oculus_ariane_recording_upload": false, "oc_bug_reports": false, "xr_map_upload": false,
+	"horizon_hyperscape_captures": false, "transport": false,
 }
 
 const (

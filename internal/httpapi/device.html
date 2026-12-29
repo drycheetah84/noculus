@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sign in to your headset</title>
+<style nonce="{{NONCE}}">
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:#101418;color:#e9ecef;font:16px/1.45 system-ui,sans-serif}
+main{width:min(92vw,24rem);padding:1.5rem 0}
+h1{font-size:1.4rem;margin:0 0 .5rem}
+label{display:block;margin:.9rem 0 .25rem}
+input,button{font:inherit;box-sizing:border-box;width:100%;padding:.7rem .8rem;border-radius:.45rem;border:1px solid #495057;background:#1c2329;color:inherit}
+input:focus-visible,button:focus-visible{outline:2px solid #74c0fc;outline-offset:1px}
+#code{font-size:1.5rem;letter-spacing:.15em;text-align:center;text-transform:uppercase}
+button{margin-top:1.1rem;background:#1864ab;border-color:#1864ab;cursor:pointer}
+button.plain{background:none;border:0;color:#74c0fc;margin-top:.6rem}
+button:disabled{opacity:.55}
+#msg{min-height:1.5em;margin:1rem 0 0}
+#msg.bad{color:#ffa8a8}
+[hidden]{display:none!important}
+</style>
+<main data-registration="{{REGISTRATION}}">
+<h1>Sign in to your headset</h1>
+<form id="step1">
+ <label for="code">Code shown in the headset</label>
+ <input id="code" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" maxlength="9" placeholder="ABCD-EFGH" required>
+ <button>Continue</button>
+</form>
+<form id="step2" hidden>
+ <p><strong id="dev"></strong> will be signed in to your account. Only continue if this is your headset and it shows the code <strong id="shown"></strong>.</p>
+ <div id="old">
+  <label for="login">E-mail or username</label><input id="login" autocomplete="username">
+ </div>
+ <div id="new" hidden>
+  <label for="email">E-mail</label><input id="email" type="email" autocomplete="email">
+  <label for="username">Username</label><input id="username" autocomplete="username">
+  <label for="name">Name others see</label><input id="name" autocomplete="nickname">
+  <div id="inv" hidden><label for="invite">Invite code</label><input id="invite" autocomplete="off"></div>
+ </div>
+ <label for="pw">Password</label><input id="pw" type="password" autocomplete="current-password">
+ <button id="go">Sign in the headset</button>
+ <button type="button" class="plain" id="swap" hidden>Create a new account</button>
+</form>
+<p id="msg" role="status"></p>
+</main>
+<script nonce="{{NONCE}}">
+const $=id=>document.getElementById(id),reg=document.querySelector('main').dataset.registration;
+let making=false;
+const say=(t,bad)=>{$('msg').textContent=t;$('msg').className=bad?'bad':''};
+const send=async b=>{const r=await fetch('/device',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({user_code:$('code').value,...b})});
+ const j=await r.json().catch(()=>({}));if(!r.ok)throw Error(j.error?j.error.message:'The server answered '+r.status);return j};
+const busy=async(f,go)=>{const b=f.querySelector('button');b.disabled=true;say('');try{await go()}catch(e){say(e.message,true)}b.disabled=false};
+$('step1').onsubmit=e=>{e.preventDefault();busy(e.target,async()=>{const j=await send({action:'look'});
+ $('dev').textContent=j.device;$('shown').textContent=$('code').value.toUpperCase();$('step1').hidden=true;$('step2').hidden=false;$('swap').hidden=reg==='closed';$('inv').hidden=reg!=='invite';$('login').focus()})};
+$('swap').onclick=()=>{making=!making;$('old').hidden=making;$('new').hidden=!making;$('pw').autocomplete=making?'new-password':'current-password';
+ $('swap').textContent=making?'I already have an account':'Create a new account';$('go').textContent=making?'Create account and sign in':'Sign in the headset'};
+$('step2').onsubmit=e=>{e.preventDefault();busy(e.target,async()=>{
+ await send(making?{action:'approve',register:true,email:$('email').value,username:$('username').value,display_name:$('name').value,invite_code:$('invite').value,password:$('pw').value}
+  :{action:'approve',login:$('login').value,password:$('pw').value});
+ $('step2').hidden=true;say('Done. Your headset continues in a few seconds.')})};
+const q=new URLSearchParams(location.search).get('user_code');if(q){$('code').value=q}
+</script>
+</html>

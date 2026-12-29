@@ -1,0 +1,146 @@
+package httpapi
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+)
+
+func errCode(r reply) float64 {
+	e, _ := r.j["error"].(map[string]any)
+	c, _ := e["code"].(float64)
+	return c
+}
+
+func TestDeviceCodeLogin(t *testing.T) {
+	w := newWorld(t)
+	dt, err := w.s.Auth.CreateDeviceSession(context.Background(), w.dev.ID, time.Hour)
+	must(t, err)
+	info := url.Values{"device_info": {`{"target_product":"quest","device_access_token":"` + dt + `","supports_uniform_identity":"true"}`}}
+	start := w.call("POST", "/device/login", dt, info)
+	code, secret := start.str("user_code"), start.str("device_code")
+	if start.code != 200 || len(code) != 9 || secret == "" || start.str("verification_uri") != "https://api.example.test/device" {
+		t.Fatalf("start: %d %s", start.code, start.raw)
+	}
+	poll := func(c string) reply {
+		return w.call("POST", "/device/login_status", dt, url.Values{"device_code": {c}})
+	}
+	if r := poll(secret); r.code != 400 || errCode(r) != codeAuthPending {
+		t.Fatalf("pending: %d %s", r.code, r.raw)
+	}
+	if r := poll(code); errCode(r) != codeExpired {
+		t.Fatalf("the displayed code must not work for polling: %s", r.raw)
+	}
+	typed := strings.ToLower(strings.ReplaceAll(code, "-", " "))
+	if r := w.call("POST", "/device", "", map[string]any{"user_code": typed, "action": "look"}); r.code != 200 || !strings.Contains(r.str("device"), "Quest 3") {
+		t.Fatalf("look: %d %s", r.code, r.raw)
+	}
+	if r := w.call("POST", "/device", "", map[string]any{"user_code": code, "action": "approve", "login": "bobby", "password": "wrong"}); r.code == 200 {
+		t.Fatal("wrong password approved a code")
+	}
+	if r := w.call("POST", "/device", "", map[string]any{"user_code": code, "action": "approve", "login": "bobby", "password": "correct horse battery"}); r.code != 200 {
+		t.Fatalf("approve: %d %s", r.code, r.raw)
+	}
+	done := poll(secret)
+	if done.code != 200 || done.str("frl_user_id") != w.b.OculusID {
+		t.Fatalf("done: %d %s", done.code, done.raw)
+	}
+	p, err := w.s.Auth.Resolve(context.Background(), done.str("access_token"))
+	must(t, err)
+	if p.User == nil || p.User.ID != w.b.ID || p.DeviceID != w.dev.ID || p.Delegated() {
+		t.Fatalf("principal: %+v", p)
+	}
+	if on, err := w.s.Store.UserOnDevice(context.Background(), w.dev.ID, w.b.ID); err != nil || !on {
+		t.Fatal("user was not added to the headset")
+	}
+	if d, _ := w.s.Store.DeviceByID(context.Background(), w.dev.ID); d.UserID != w.a.ID {
+		t.Fatal("a second account took the headset over")
+	}
+	if r := poll(secret); errCode(r) != codeExpired {
+		t.Fatalf("code used twice: %s", r.raw)
+	}
+
+	// A new account made on the page.
+	next := w.call("POST", "/device/login", "", url.Values{})
+	reg := map[string]any{"user_code": next.str("user_code"), "action": "approve", "register": true, "email": "c@example.test", "username": "carol", "display_name": "Carol", "password": "correct horse battery"}
+	if r := w.call("POST", "/device", "", reg); r.code != 200 {
+		t.Fatalf("register: %d %s", r.code, r.raw)
+	}
+	if r := poll(next.str("device_code")); r.code != 200 {
+		t.Fatalf("registered: %d %s", r.code, r.raw)
+	}
+	w.s.Cfg.RegistrationOpen = false
+	third := w.call("POST", "/device/login", "", url.Values{})
+	reg["user_code"], reg["email"], reg["username"] = third.str("user_code"), "d@example.test", "david"
+	if r := w.call("POST", "/device", "", reg); r.code != 403 {
+		t.Fatalf("closed registration: %d %s", r.code, r.raw)
+	}
+
+	for i := 0; i < 12; i++ {
+		w.call("POST", "/device", "", map[string]any{"user_code": "BBBB-BBBB", "action": "look"})
+	}
+	if r := w.call("POST", "/device", "", map[string]any{"user_code": third.str("user_code"), "action": "look"}); r.code != 429 {
+		t.Fatalf("guessing codes is not limited: %d", r.code)
+	}
+	page := w.call("GET", "/device?user_code=%3Cscript%3E", "", nil)
+	if page.code != 200 || bytes.Contains(page.raw, []byte("{{")) || !strings.Contains(page.h.Get("Content-Security-Policy"), "script-src 'nonce-") {
+		t.Fatalf("page: %d", page.code)
+	}
+}
+
+func TestVideoEvidence(t *testing.T) {
+	w := newWorld(t)
+	start := w.call("POST", "/video_upload_start", "", url.Values{"access_token": {w.ta}, "file_name": {"a.mp4"}, "file_size": {"10"}, "mime_type": {"video/mp4"}, "chunk_size": {"2000000"}})
+	id := start.str("upload_session_id")
+	if start.code != 200 || id == "" || start.j["chunk_size"] != float64(2000000) {
+		t.Fatalf("start: %d %s", start.code, start.raw)
+	}
+	send := func(token, offset, data string) reply {
+		b, typ := multi(t, "access_token", "", token, "upload_session_id", "", id, "start_offset", "", offset, "chunk", "x.bin", data)
+		return w.call("POST", "/video_upload_transfer", "", b, "Content-Type", typ)
+	}
+	submit := func(token string) reply {
+		return w.call("POST", "/video_upload_submit", "", url.Values{"access_token": {token}, "upload_session_id": {id}, "target_object_id": {"55"}, "video_type": {"ABUSE_REPORT_VIDEO"}})
+	}
+	if r := send(w.tb, "0", "xxxxx"); r.code != 404 {
+		t.Fatalf("foreign session: %d", r.code)
+	}
+	if r := send(w.ta, "0", "01234"); r.code != 200 {
+		t.Fatalf("chunk: %d %s", r.code, r.raw)
+	}
+	if r := submit(w.ta); r.code != 400 {
+		t.Fatalf("incomplete upload accepted: %d", r.code)
+	}
+	if r := send(w.ta, "5", "567890"); r.code != 400 {
+		t.Fatalf("chunk past the end accepted: %d", r.code)
+	}
+	if r := send(w.ta, "5", "56789"); r.code != 200 {
+		t.Fatalf("chunk 2: %d %s", r.code, r.raw)
+	}
+	r := submit(w.ta)
+	if r.code != 200 || r.str("job_id") == "" {
+		t.Fatalf("submit: %d %s", r.code, r.raw)
+	}
+	v, err := w.s.Store.RecordByID(context.Background(), "report_video", r.str("job_id"))
+	must(t, err)
+	f, n, err := w.s.Blob.Open(asStringAny(v.Data["path"]))
+	must(t, err)
+	defer f.Close()
+	if b, _ := io.ReadAll(f); n != 10 || string(b) != "0123456789" || v.Subject != "55" {
+		t.Fatalf("stored %q for %q", b, v.Subject)
+	}
+	b, typ := multi(t, "asset_type", "", "in_app_feedback_screenshot", "file", "x.png", "png")
+	if r := w.call("POST", "/upload_image", w.ta, b, "Content-Type", typ); r.code != 200 || r.str("id") == "" {
+		t.Fatalf("image: %d %s", r.code, r.raw)
+	}
+	if r := w.call("GET", "/ping?access_token="+w.ta, "", nil); r.code != 200 {
+		t.Fatalf("ping: %d", r.code)
+	}
+	if r := w.call("GET", "/ping?access_token=bad", "", nil); r.code != 401 {
+		t.Fatalf("ping with a bad token: %d", r.code)
+	}
+}

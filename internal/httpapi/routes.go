@@ -24,6 +24,29 @@ func (s *Server) deviceServiceRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/auth/nonce", s.handleNonceCreate)
 	mux.HandleFunc("POST /api/v1/auth/nonce/exchange", s.handleNonceExchange)
 
+	// First sign-in of a headset
+	mux.HandleFunc("POST /device/login", s.handleDeviceCode)
+	mux.HandleFunc("POST /device/retrieve_secondary_user_verification_code", s.handleDeviceCode)
+	mux.HandleFunc("POST /device/login_status", s.handleDeviceCodeStatus)
+	mux.HandleFunc("POST /device/relogin_notification", handleNoMail)
+	mux.HandleFunc("POST /device/send_email", handleNoMail)
+	mux.HandleFunc("GET /device", s.handleDevicePage)
+	mux.HandleFunc("POST /device", s.handleDeviceApprove)
+	mux.HandleFunc("POST /account_migration_status_query", s.handleMigrationStatus)
+	for _, m := range []string{"GET", "POST"} {
+		mux.HandleFunc(m+" /user_checks", s.handleUserCheck)
+		mux.HandleFunc(m+" /user_checks_by_alias", s.handleUserCheck)
+	}
+	mux.HandleFunc("POST /simile_url_library_query", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{"urls": map[string]any{}}) // web pages of Meta's own sites
+	})
+	for _, p := range []string{"native_sso_tokens_query", "native_sso_blobs_decrypt", "native_sso_blobs_decrypt_for_frl_oc_tokens"} {
+		mux.HandleFunc("POST /auth/"+p, handleNoWorkSSO)
+	}
+	mux.HandleFunc("POST /api/v1/me/headset-codes", s.handleHeadsetCode)
+	mux.HandleFunc("GET /api/v1/me/headset-codes/{code}", s.handleHeadsetCodeStatus)
+	mux.HandleFunc("POST /api/v1/me/headset-codes/{code}", s.handleHeadsetCodeStatus)
+
 	// Files
 	mux.HandleFunc("GET /media/", s.handleMedia)
 	mux.HandleFunc("GET /api/v1/me/media", s.handleMediaList)
@@ -32,6 +55,18 @@ func (s *Server) deviceServiceRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /user_update_avatar_metadata", s.handleAvatarMetadata)
 	mux.HandleFunc("POST /oc_vr_to_app_share", s.handleShareToApp)
 	mux.HandleFunc("POST /report_bug", s.handleReportBug)
+	mux.HandleFunc("POST /video_upload_start", s.handleVideoStart)
+	mux.HandleFunc("POST /video_upload_transfer", s.handleVideoTransfer)
+	mux.HandleFunc("POST /video_upload_submit", s.handleVideoSubmit)
+	mux.HandleFunc("POST /upload_image", s.handleUploadImage)
+	mux.HandleFunc("POST /mobile/generic_android_crash_logs", s.handleCrashLog)
+	mux.HandleFunc("POST /mobile/generic_android_crash_logs/{app}", s.handleCrashLog)
+	mux.HandleFunc("POST /mobile/generic_android_crash_logs/{app}/{$}", s.handleCrashLog)
+	mux.HandleFunc("POST /mobile/reliability_event_log_upload/{$}", s.handleCrashLog)
+	mux.HandleFunc("GET /binaries/download/{$}", func(w http.ResponseWriter, r *http.Request) {
+		r.SetPathValue("id", r.URL.Query().Get("id"))
+		s.handleBinaryDownload(w, r)
+	})
 	for ns := range uploadNamespaces {
 		mux.HandleFunc("GET /"+ns+"/{key}", s.handleResumable)
 		mux.HandleFunc("POST /"+ns+"/{key}", s.handleResumable)
@@ -172,7 +207,7 @@ func longTransfer(path string) bool {
 	first, rest, _ := strings.Cut(strings.TrimPrefix(path, "/"), "/")
 	_, resumable := uploadNamespaces[first]
 	switch first {
-	case "media", "binaries", "assets", "backups", "ota", "report_bug", "oculus_package_parts":
+	case "media", "binaries", "assets", "backups", "ota", "report_bug", "video_upload_transfer", "video_upload_submit", "oculus_package_parts":
 		return true
 	}
 	return resumable || strings.HasSuffix(rest, "user_cloud_backup") || path == "/api/v1/me/media" || strings.HasPrefix(path, "/admin/v1/ota/releases") ||

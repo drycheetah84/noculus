@@ -188,6 +188,22 @@ func (s *Service) serveText(w http.ResponseWriter, r *http.Request, req *Request
 	s.writeJSON(w, http.StatusOK, map[string]any{"data": out})
 }
 
+// serveRelay answers a React Native app. is_final tells Relay that deferred
+// and streamed parts are already in place.
+func (s *Service) serveRelay(w http.ResponseWriter, r *http.Request, doc relayOp, req *Request) {
+	data, run, err := s.runRelay(r.Context(), doc, req)
+	if err != nil {
+		s.writeOpError(w, err, doc.Name, req.DocID)
+		return
+	}
+	s.implOps.Add(1)
+	if m := run.missed(); len(m) > 0 {
+		s.Log.Debug("graphql document asks for fields without data", "operation", doc.Name, "fields", m)
+	}
+	w.Header().Set("X-Private-GraphQL-Operation", doc.Name)
+	s.writeJSON(w, http.StatusOK, map[string]any{"data": data, "extensions": map[string]any{"is_final": true}})
+}
+
 func (s *Service) writeOpError(w http.ResponseWriter, err error, op, docID string) {
 	w.Header().Set("X-Private-GraphQL-Operation", op)
 	switch {
@@ -224,6 +240,11 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Text != "" {
 		s.serveText(w, r, req)
+		return
+	}
+
+	if doc, ok := relay.Ops[req.DocID]; ok {
+		s.serveRelay(w, r, doc, req)
 		return
 	}
 
