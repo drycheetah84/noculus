@@ -98,6 +98,11 @@ func (s *Server) routes() {
 	mux.HandleFunc("GET /backups/download/{id}", s.handleBackupDownload)
 	mux.HandleFunc("HEAD /backups/download/{id}", s.handleBackupDownload)
 
+	// OS updates (OSUpdater /firmware_ota_update + update_engine payload streaming)
+	mux.HandleFunc("GET /firmware_ota_update", s.handleFirmwareOTAUpdate)
+	mux.HandleFunc("GET /ota/payload/{id}", s.handleOTAPayload)
+	mux.HandleFunc("HEAD /ota/payload/{id}", s.handleOTAPayload)
+
 	// PKI distribution
 	mux.HandleFunc("GET /pki/root.pem", s.handleRootPEM)
 	mux.HandleFunc("GET /pki/intermediate.pem", s.handleIntermediatePEM)
@@ -192,6 +197,12 @@ func (s *Server) recordRequest(path string, status int) {
 		route = "/assets/download/{sha}"
 	} else if strings.HasPrefix(route, "/backups/download/") {
 		route = "/backups/download/{id}"
+	} else if strings.HasPrefix(route, "/ota/payload/") {
+		route = "/ota/payload/{id}"
+	} else if strings.HasPrefix(route, "/admin/v1/ota/releases/") {
+		route = "/admin/v1/ota/releases/{id}"
+	} else if strings.HasPrefix(route, "/admin/v1/devices/") {
+		route = "/admin/v1/devices/{...}"
 	} else if strings.HasPrefix(route, "/admin/v1/users/") {
 		route = "/admin/v1/users/{...}"
 	} else if strings.HasPrefix(route, "/admin/v1/apps/") {

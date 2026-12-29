@@ -83,3 +83,36 @@ strings; `NuxOta` calls `https://graph.oculus.com/pacific_day_zero_update_comple
 
 Check persisted-query map assets in `OSUpdater` APK for `client_doc_id`s before implementing
 GraphQL handlers for OTA.
+
+## Server implementation status
+
+Implemented in `internal/ota` (pure protocol logic) and `internal/httpapi/ota.go`:
+
+- `GET /firmware_ota_update` — parses `fields`, resolves the device from the `device-access-token`
+  header (`META_OTA_REQUIRE_DEVICE_TOKEN`, default on), picks the device's release channel
+  (`devices.ota_channel`, default `stable`) and returns `{update_interval, ota:[...]}`.
+  Train checks return `{update_interval, app_update: []}`.
+- Selection: same device type; strictly newer `target_version` (or exactly `requested_version`);
+  an incremental only when `base_version == version` and `full_update_only` is unset;
+  `delay_in_days` hides younger releases; highest target wins, incremental before full;
+  `show_all_paths(true)` returns every candidate.
+- `GET|HEAD /ota/payload/{id}` — ranged download of the stored package. `download_uri` points
+  here; `extra_install_options.offset/size` address `payload.bin` inside the (stored, uncompressed)
+  zip entry and `headers` are the lines of `payload_properties.txt`.
+- `POST /admin/v1/ota/releases` — streamed multipart upload of an A/B OTA zip (or bare
+  `payload.bin` + `properties`). Device type and target/base versions default to
+  `META-INF/com/android/metadata` (`pre-device`, `post-build-incremental`,
+  `pre-build-incremental`).
+
+### Still to verify against the real OSUpdater APK / framework
+
+These were chosen without the decompiled sources at hand and must be confirmed:
+
+1. `file_checksum` algorithm/encoding — the server sends the hex SHA-256 of the whole stored
+   file; overridable per release with the `file_checksum` upload field.
+2. `update_interval` unit — `META_OTA_UPDATE_INTERVAL` (default 86400) is sent verbatim.
+3. `extra_install_options.type` — omitted unless `install_type` is set on the release.
+4. Version fields are sent as decimal strings (Gson accepts these for both `long` and `String`).
+5. `OTAClientEventCheckpointMutation` `client_doc_id` — not registered yet.
+6. Whether the metadata `*-build-incremental` values equal the `version` OSUpdater reports
+   (assumed; otherwise pass `target_version`/`base_version` explicitly on upload).

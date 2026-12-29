@@ -29,16 +29,19 @@ Status legend: `[x]` done, `[~]` partial/stub, `[ ]` todo.
 - [ ] Public account-manager (Android `AccountManager`) compatibility layer for `auth.meta.com` / OAuth login flow
 - [ ] `UserServer2` profile/avatar sync handlers
 - [ ] Cloud backup upload endpoint (currently metadata/list/fetch/delete only; upload path needs capture)
-- [ ] OTA delivery: `update_engine`/Omaha XML + payload/properties serving endpoint (pending OSUpdater protocol completion)
+- [x] OTA delivery: `/firmware_ota_update` release check + ranged payload serving (see Checkpoint 4)
 - [ ] Cloud profiles / sync, push notifications / MQTT stubs where required to prevent crashes
 - [ ] Friends/presence/social platform handlers (for private network)
 - [ ] Store/PackageInstaller signature expectations analysis + integration with private-signed system key set
 
-## Checkpoint 4 — OTA delivery endpoint (in progress)
-- [~] Reverse `OSUpdater` `/firmware_ota_update` protocol (research notes in `docs/RESEARCH_OTA.md`)
-- [ ] Implement `GET /firmware_ota_update` (fields parser, release channel selection, `ota`/`app_update` JSON responses)
-- [ ] OTA payload download endpoint with Range support + `extra_install_options` (offset/size/headers)
-- [ ] Serve `OTAClientEventCheckpoint` / NuxOta `pacific_day_zero_update_complete` (already 200 OK)
+## Checkpoint 4 — OTA delivery endpoint
+- [x] Reverse `OSUpdater` `/firmware_ota_update` protocol (research notes in `docs/RESEARCH_OTA.md`)
+- [x] Implement `GET /firmware_ota_update` (fields parser, per-device release channel, incremental/full selection, `ota`/`app_update` JSON responses)
+- [x] OTA payload download endpoint with Range support + `extra_install_options` (offset/size/headers derived from the uploaded A/B OTA zip)
+- [x] Admin: streamed OTA upload, list/publish/unpublish/delete releases, channels, per-device channel assignment
+- [x] Serve NuxOta `pacific_day_zero_update_complete` (200 OK)
+- [~] Verify against the real `OSUpdater` APK / `vros.os.update.UpdateInstallOptions` (open items listed in `docs/RESEARCH_OTA.md`): `file_checksum` algorithm, `update_interval` unit, `extra_install_options.type`, Gson types of the version fields
+- [ ] `OTAClientEventCheckpointMutation` doc id (needs the `OSUpdater` persisted-query asset; until then the op is recorded as unknown)
 - [ ] AccountManager / OAuth compatibility layer (`auth.meta.com`, `/oauth2/v4/token`, `/device_scoped_user_access_token`)
 
 ## Checkpoint 3 — OTA build pipeline

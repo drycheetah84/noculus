@@ -10,37 +10,43 @@ import (
 )
 
 type Config struct {
-	ListenAddr       string
-	DatabaseURL      string
-	PublicBaseURL    string
-	AdminToken       string
-	DataDir          string
-	PKIDir           string
-	TLSCertFile      string
-	TLSKeyFile       string
+	ListenAddr        string
+	DatabaseURL       string
+	PublicBaseURL     string
+	AdminToken        string
+	DataDir           string
+	PKIDir            string
+	TLSCertFile       string
+	TLSKeyFile        string
 	LogLevel          slog.Level
 	SessionTTL        time.Duration
 	DeviceSessionTTL  time.Duration
 	MaxUploadBytes    int64
 	RegistrationOpen  bool
 	RegistrationCode  string
+	MaxOTAUploadBytes int64
+	OTAUpdateInterval int64
+	OTARequireDevice  bool
 }
 
 func Load() (Config, error) {
 	c := Config{
-		ListenAddr:       env("META_LISTEN_ADDR", ":8080"),
-		DatabaseURL:      os.Getenv("META_DATABASE_URL"),
-		PublicBaseURL:    strings.TrimRight(env("META_PUBLIC_BASE_URL", "http://127.0.0.1:8080"), "/"),
-		AdminToken:       os.Getenv("META_ADMIN_TOKEN"),
-		DataDir:          env("META_DATA_DIR", "./data"),
-		PKIDir:           env("META_PKI_DIR", "./pki"),
-		TLSCertFile:      os.Getenv("META_TLS_CERT_FILE"),
-		TLSKeyFile:       os.Getenv("META_TLS_KEY_FILE"),
-		SessionTTL:       envDuration("META_SESSION_TTL", 30*24*time.Hour),
-		DeviceSessionTTL: envDuration("META_DEVICE_SESSION_TTL", 90*24*time.Hour),
-		MaxUploadBytes:   envInt64("META_MAX_UPLOAD_BYTES", 4<<30),
-		RegistrationOpen: env("META_REGISTRATION_OPEN", "true") == "true",
-		RegistrationCode: os.Getenv("META_REGISTRATION_CODE"),
+		ListenAddr:        env("META_LISTEN_ADDR", ":8080"),
+		DatabaseURL:       os.Getenv("META_DATABASE_URL"),
+		PublicBaseURL:     strings.TrimRight(env("META_PUBLIC_BASE_URL", "http://127.0.0.1:8080"), "/"),
+		AdminToken:        os.Getenv("META_ADMIN_TOKEN"),
+		DataDir:           env("META_DATA_DIR", "./data"),
+		PKIDir:            env("META_PKI_DIR", "./pki"),
+		TLSCertFile:       os.Getenv("META_TLS_CERT_FILE"),
+		TLSKeyFile:        os.Getenv("META_TLS_KEY_FILE"),
+		SessionTTL:        envDuration("META_SESSION_TTL", 30*24*time.Hour),
+		DeviceSessionTTL:  envDuration("META_DEVICE_SESSION_TTL", 90*24*time.Hour),
+		MaxUploadBytes:    envInt64("META_MAX_UPLOAD_BYTES", 4<<30),
+		RegistrationOpen:  env("META_REGISTRATION_OPEN", "true") == "true",
+		RegistrationCode:  os.Getenv("META_REGISTRATION_CODE"),
+		MaxOTAUploadBytes: envInt64("META_MAX_OTA_UPLOAD_BYTES", 16<<30),
+		OTAUpdateInterval: envInt64("META_OTA_UPDATE_INTERVAL", 86400),
+		OTARequireDevice:  env("META_OTA_REQUIRE_DEVICE_TOKEN", "true") == "true",
 	}
 	if c.DatabaseURL == "" {
 		return c, errors.New("META_DATABASE_URL is required")

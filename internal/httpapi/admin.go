@@ -22,6 +22,12 @@ func (s *Server) adminRoutes(mux *http.ServeMux) {
 	mux.Handle("POST /admin/v1/users/{id}/entitlements/{appId}", s.adminAuth(s.adminGrantEntitlement))
 	mux.Handle("DELETE /admin/v1/users/{id}/entitlements/{appId}", s.adminAuth(s.adminRevokeEntitlement))
 	mux.Handle("POST /admin/v1/ota/releases", s.adminAuth(s.adminCreateOTARelease))
+	mux.Handle("GET /admin/v1/ota/releases", s.adminAuth(s.adminListOTAReleases))
+	mux.Handle("PATCH /admin/v1/ota/releases/{id}", s.adminAuth(s.adminUpdateOTARelease))
+	mux.Handle("DELETE /admin/v1/ota/releases/{id}", s.adminAuth(s.adminDeleteOTARelease))
+	mux.Handle("GET /admin/v1/ota/channels", s.adminAuth(s.adminListOTAChannels))
+	mux.Handle("PUT /admin/v1/ota/channels/{name}", s.adminAuth(s.adminPutOTAChannel))
+	mux.Handle("PUT /admin/v1/devices/{id}/ota-channel", s.adminAuth(s.adminSetDeviceOTAChannel))
 	mux.Handle("PUT /admin/v1/flags/{name}", s.adminAuth(s.adminSetFlag))
 	mux.Handle("GET /admin/v1/unknown-operations", s.adminAuth(s.adminListUnknownOps))
 }
@@ -219,69 +225,6 @@ func (s *Server) adminUploadBinary(w http.ResponseWriter, r *http.Request) {
 	s.Store.Audit(r.Context(), "admin", "binary.upload", app.ID, detail)
 	b.BlobPath = "" // don't leak internal storage paths in API responses
 	writeJSON(w, http.StatusCreated, b)
-}
-
-func (s *Server) adminCreateOTARelease(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, s.Cfg.MaxUploadBytes+64<<20)
-	if err := r.ParseMultipartForm(64 << 20); err != nil {
-		writeAPIError(w, http.StatusBadRequest, "invalid multipart upload: "+err.Error(), "BadRequest", 400)
-		return
-	}
-	defer func() {
-		if r.MultipartForm != nil {
-			_ = r.MultipartForm.RemoveAll()
-		}
-	}()
-	channel := strings.TrimSpace(r.FormValue("channel"))
-	if channel == "" {
-		channel = "stable"
-	}
-	version := strings.TrimSpace(r.FormValue("version"))
-	if version == "" {
-		writeAPIError(w, http.StatusBadRequest, "version is required", "BadRequest", 400)
-		return
-	}
-	rollback := int64(1)
-	if v := strings.TrimSpace(r.FormValue("rollback_index")); v != "" {
-		if parsed, err := strconv.ParseInt(v, 10, 64); err == nil && parsed > 0 {
-			rollback = parsed
-		}
-	}
-	payload, _, err := r.FormFile("payload")
-	if err != nil {
-		writeAPIError(w, http.StatusBadRequest, "multipart field 'payload' is required", "BadRequest", 400)
-		return
-	}
-	defer payload.Close()
-	sha, size, rel, err := s.Blob.Save(payload)
-	if err != nil {
-		writeAPIError(w, http.StatusInternalServerError, "failed to store payload", "ServerError", 500)
-		return
-	}
-	propsRel := ""
-	if props, _, err := r.FormFile("properties"); err == nil {
-		defer props.Close()
-		pb, err := io.ReadAll(io.LimitReader(props, 1<<20))
-		if err == nil {
-			_, _, pr, err := s.Blob.SaveBytes(pb)
-			if err == nil {
-				propsRel = pr
-			}
-		}
-	}
-	release, err := s.Store.CreateOTARelease(r.Context(), store.OTARelease{
-		Channel: channel, Version: version, BuildFingerprint: strings.TrimSpace(r.FormValue("build_fingerprint")),
-		PayloadPath: rel, PayloadSize: size, PayloadSHA256: sha, PropertiesPath: propsRel,
-		RollbackIndex: rollback, Published: true,
-	})
-	if err != nil {
-		writeAPIError(w, http.StatusInternalServerError, "failed to create release: "+err.Error(), "ServerError", 500)
-		return
-	}
-	detail, _ := json.Marshal(map[string]any{"version": version, "channel": channel, "sha256": sha, "size": size})
-	s.Store.Audit(r.Context(), "admin", "ota.release.create", release.ID, detail)
-	release.PayloadPath = ""
-	writeJSON(w, http.StatusCreated, release)
 }
 
 func (s *Server) adminSetFlag(w http.ResponseWriter, r *http.Request) {

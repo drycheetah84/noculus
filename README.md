@@ -25,6 +25,9 @@ This service is designed to sit behind a normal HTTPS reverse proxy on your own 
 - **Binary/asset/backup delivery**
   - Content-addressed blob store with atomic writes, path traversal protection, HTTP Range support
   - `GET /binaries/download/{id}`, `GET /assets/download/{sha}`, `GET /backups/download/{id}` (authenticated)
+- **OS update delivery (OSUpdater)**
+  - `GET /firmware_ota_update` release check (per-device channels, incremental/full selection) and `GET /ota/payload/{id}` ranged payload streaming for `update_engine`
+  - Upload an A/B OTA zip once; payload offset/size/properties are derived from the package
 - **Admin HTTP API** (Bearer `META_ADMIN_TOKEN`)
   - Create/list users, create/list apps, multipart APK binary upload, grant/revoke entitlements, multipart OTA release upload, feature flags, list unknown GraphQL operations
 - **Telemetry sinks** (`/logging_client_events`, Parfait upload paths, package part ingest)
@@ -73,6 +76,11 @@ curl -sS -X POST https://api.example.com/admin/v1/apps/APP_ID/binaries \
 curl -sS -X POST https://api.example.com/admin/v1/users/USER_ID/entitlements/APP_ID \
   -H "Authorization: Bearer $META_ADMIN_TOKEN"
 
+# Publish an OS update (A/B OTA zip) to the stable channel
+curl -sS -X POST https://api.example.com/admin/v1/ota/releases \
+  -H "Authorization: Bearer $META_ADMIN_TOKEN" \
+  -F channel=stable -F payload=@ota.zip
+
 # Watch which GraphQL operations the headset calls that are not implemented yet
 curl -sS https://api.example.com/admin/v1/unknown-operations \
   -H "Authorization: Bearer $META_ADMIN_TOKEN"
@@ -88,6 +96,7 @@ internal/store/           PostgreSQL data access (users, sessions, devices, cert
 internal/auth/            Argon2id password hashing, opaque session tokens
 internal/pki/             private root/intermediate CA, device cert issuance, CRL, challenge signature verification
 internal/blob/            content-addressed blob store
+internal/ota/             OSUpdater release-check protocol: fields parser, OTA package inspection, release selection
 internal/graphapi/        persisted-query registry (98 ops), request parsing, handlers
 internal/httpapi/         HTTP server, middleware, DeviceAuth endpoints, admin/public APIs, metrics
 docs/PROTOCOL.md          reverse-engineered protocol notes

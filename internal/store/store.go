@@ -23,15 +23,15 @@ type Store struct{ Pool *pgxpool.Pool }
 func New(pool *pgxpool.Pool) *Store { return &Store{Pool: pool} }
 
 type User struct {
-	ID          string    `json:"id"`
-	Email       string    `json:"email"`
-	Username    string    `json:"username"`
-	DisplayName string    `json:"display_name"`
-	OculusID    string    `json:"oculus_id"`
-	PasswordHash string   `json:"-"`
-	IsAdmin     bool      `json:"is_admin"`
-	Disabled    bool      `json:"disabled"`
-	CreatedAt   time.Time `json:"created_at"`
+	ID           string    `json:"id"`
+	Email        string    `json:"email"`
+	Username     string    `json:"username"`
+	DisplayName  string    `json:"display_name"`
+	OculusID     string    `json:"oculus_id"`
+	PasswordHash string    `json:"-"`
+	IsAdmin      bool      `json:"is_admin"`
+	Disabled     bool      `json:"disabled"`
+	CreatedAt    time.Time `json:"created_at"`
 }
 
 type Device struct {
@@ -91,14 +91,14 @@ type Binary struct {
 }
 
 type AppAsset struct {
-	ID       string    `json:"id"`
-	AppID    string    `json:"app_id"`
-	BinaryID string    `json:"binary_id"`
-	Kind     string    `json:"kind"`
-	Filename string    `json:"filename"`
-	Size     int64     `json:"size"`
-	SHA256   string    `json:"sha256"`
-	BlobPath string    `json:"blob_path"`
+	ID        string    `json:"id"`
+	AppID     string    `json:"app_id"`
+	BinaryID  string    `json:"binary_id"`
+	Kind      string    `json:"kind"`
+	Filename  string    `json:"filename"`
+	Size      int64     `json:"size"`
+	SHA256    string    `json:"sha256"`
+	BlobPath  string    `json:"blob_path"`
 	CreatedAt time.Time `json:"created_at"`
 }
 
@@ -131,17 +131,30 @@ type OTAChannel struct {
 }
 
 type OTARelease struct {
-	ID              string    `json:"id"`
-	Channel         string    `json:"channel"`
-	Version         string    `json:"version"`
-	BuildFingerprint string   `json:"build_fingerprint"`
-	PayloadPath     string    `json:"payload_path"`
-	PayloadSize     int64     `json:"payload_size"`
-	PayloadSHA256   string    `json:"payload_sha256"`
-	PropertiesPath  string    `json:"properties_path"`
-	RollbackIndex   int64     `json:"rollback_index"`
-	Published       bool      `json:"published"`
-	CreatedAt       time.Time `json:"created_at"`
+	ID               string    `json:"id"`
+	Channel          string    `json:"channel"`
+	Version          string    `json:"version"`
+	BuildFingerprint string    `json:"build_fingerprint"`
+	PayloadPath      string    `json:"payload_path,omitempty"`
+	PayloadSize      int64     `json:"payload_size"`
+	PayloadSHA256    string    `json:"payload_sha256"`
+	PropertiesPath   string    `json:"properties_path,omitempty"`
+	RollbackIndex    int64     `json:"rollback_index"`
+	Published        bool      `json:"published"`
+	CreatedAt        time.Time `json:"created_at"`
+	// OTA delivery (migration 0002)
+	DeviceType       string   `json:"device_type"`
+	TargetVersion    int64    `json:"target_version,string"`
+	BaseVersion      int64    `json:"base_version,string"`
+	PayloadOffset    int64    `json:"payload_offset"`
+	PayloadBytes     int64    `json:"payload_bytes"`
+	PayloadHeaders   []string `json:"payload_headers"`
+	InstallType      *int     `json:"install_type,omitempty"`
+	FileChecksum     string   `json:"file_checksum"`
+	ReleaseTag       string   `json:"release_tag"`
+	BuildDisplayName string   `json:"build_display_name"`
+	SemanticVersion  string   `json:"semantic_version"`
+	ReleaseNotes     string   `json:"release_notes"`
 }
 
 // ---------- IDs ----------
@@ -174,7 +187,7 @@ func randomHexID(prefix string, n int) (string, error) {
 	return prefix + hex.EncodeToString(b), nil
 }
 
-func NewOculusID() (string, error) { return randomNumericID(17) }
+func NewOculusID() (string, error)    { return randomNumericID(17) }
 func NewDeviceEntID() (string, error) { return randomNumericID(16) }
 
 // ---------- Users ----------
@@ -742,13 +755,33 @@ func (s *Store) ListChannels(ctx context.Context) ([]OTAChannel, error) {
 	return out, rows.Err()
 }
 
+const otaCols = `id::text, channel, version, build_fingerprint, payload_path, payload_size, payload_sha256, properties_path, rollback_index, published, created_at,
+	device_type, target_version, base_version, payload_offset, payload_bytes, payload_headers, install_type, file_checksum, release_tag, build_display_name, semantic_version, release_notes`
+
 func scanOTA(row pgx.Row) (OTARelease, error) {
 	var r OTARelease
-	err := row.Scan(&r.ID, &r.Channel, &r.Version, &r.BuildFingerprint, &r.PayloadPath, &r.PayloadSize, &r.PayloadSHA256, &r.PropertiesPath, &r.RollbackIndex, &r.Published, &r.CreatedAt)
+	var headers []byte
+	err := row.Scan(&r.ID, &r.Channel, &r.Version, &r.BuildFingerprint, &r.PayloadPath, &r.PayloadSize, &r.PayloadSHA256, &r.PropertiesPath, &r.RollbackIndex, &r.Published, &r.CreatedAt,
+		&r.DeviceType, &r.TargetVersion, &r.BaseVersion, &r.PayloadOffset, &r.PayloadBytes, &headers, &r.InstallType, &r.FileChecksum, &r.ReleaseTag, &r.BuildDisplayName, &r.SemanticVersion, &r.ReleaseNotes)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return r, ErrNotFound
 	}
-	return r, err
+	if err != nil {
+		return r, err
+	}
+	if len(headers) > 0 {
+		_ = json.Unmarshal(headers, &r.PayloadHeaders)
+	}
+	if r.PayloadHeaders == nil {
+		r.PayloadHeaders = []string{}
+	}
+	return r, nil
+}
+
+func (s *Store) EnsureChannel(ctx context.Context, name, description string) error {
+	_, err := s.Pool.Exec(ctx, `INSERT INTO ota_channels(name, description) VALUES($1,$2)
+		ON CONFLICT (name) DO UPDATE SET description = CASE WHEN EXCLUDED.description <> '' THEN EXCLUDED.description ELSE ota_channels.description END`, name, description)
+	return err
 }
 
 func (s *Store) CreateOTARelease(ctx context.Context, r OTARelease) (OTARelease, error) {
@@ -758,17 +791,93 @@ func (s *Store) CreateOTARelease(ctx context.Context, r OTARelease) (OTARelease,
 	if r.RollbackIndex <= 0 {
 		r.RollbackIndex = 1
 	}
-	return scanOTA(s.Pool.QueryRow(ctx, `INSERT INTO ota_releases(channel, version, build_fingerprint, payload_path, payload_size, payload_sha256, properties_path, rollback_index, published)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id::text, channel, version, build_fingerprint, payload_path, payload_size, payload_sha256, properties_path, rollback_index, published, created_at`,
-		r.Channel, r.Version, r.BuildFingerprint, r.PayloadPath, r.PayloadSize, r.PayloadSHA256, r.PropertiesPath, r.RollbackIndex, r.Published))
+	if r.PayloadBytes <= 0 {
+		r.PayloadBytes = r.PayloadSize - r.PayloadOffset
+	}
+	headers, err := json.Marshal(append([]string{}, r.PayloadHeaders...))
+	if err != nil {
+		return r, err
+	}
+	return scanOTA(s.Pool.QueryRow(ctx, `INSERT INTO ota_releases(channel, version, build_fingerprint, payload_path, payload_size, payload_sha256, properties_path, rollback_index, published,
+			device_type, target_version, base_version, payload_offset, payload_bytes, payload_headers, install_type, file_checksum, release_tag, build_display_name, semantic_version, release_notes)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21) RETURNING `+otaCols,
+		r.Channel, r.Version, r.BuildFingerprint, r.PayloadPath, r.PayloadSize, r.PayloadSHA256, r.PropertiesPath, r.RollbackIndex, r.Published,
+		r.DeviceType, r.TargetVersion, r.BaseVersion, r.PayloadOffset, r.PayloadBytes, headers, r.InstallType, r.FileChecksum, r.ReleaseTag, r.BuildDisplayName, r.SemanticVersion, r.ReleaseNotes))
 }
 
 func (s *Store) LatestOTARelease(ctx context.Context, channel string) (OTARelease, error) {
 	if channel == "" {
 		channel = "stable"
 	}
-	return scanOTA(s.Pool.QueryRow(ctx, `SELECT id::text, channel, version, build_fingerprint, payload_path, payload_size, payload_sha256, properties_path, rollback_index, published, created_at
-		FROM ota_releases WHERE channel=$1 AND published=TRUE ORDER BY rollback_index DESC, created_at DESC LIMIT 1`, channel))
+	return scanOTA(s.Pool.QueryRow(ctx, `SELECT `+otaCols+`
+		FROM ota_releases WHERE channel=$1 AND published=TRUE ORDER BY target_version DESC, rollback_index DESC, created_at DESC LIMIT 1`, channel))
+}
+
+func (s *Store) OTAReleaseByID(ctx context.Context, id string) (OTARelease, error) {
+	return scanOTA(s.Pool.QueryRow(ctx, `SELECT `+otaCols+` FROM ota_releases WHERE id::text=$1`, id))
+}
+
+// ListOTAReleases returns releases newest target first. An empty channel lists
+// every channel.
+func (s *Store) ListOTAReleases(ctx context.Context, channel string, onlyPublished bool) ([]OTARelease, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT `+otaCols+` FROM ota_releases
+		WHERE ($1='' OR channel=$1) AND (NOT $2 OR published) ORDER BY target_version DESC, created_at DESC LIMIT 1000`, channel, onlyPublished)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []OTARelease{}
+	for rows.Next() {
+		r, err := scanOTA(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) SetOTAReleasePublished(ctx context.Context, id string, published bool) error {
+	ct, err := s.Pool.Exec(ctx, `UPDATE ota_releases SET published=$2 WHERE id::text=$1`, id, published)
+	if err != nil {
+		return err
+	}
+	if ct.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) DeleteOTARelease(ctx context.Context, id string) error {
+	ct, err := s.Pool.Exec(ctx, `DELETE FROM ota_releases WHERE id::text=$1`, id)
+	if err != nil {
+		return err
+	}
+	if ct.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// DeviceOTAChannel returns the release channel a device is assigned to.
+func (s *Store) DeviceOTAChannel(ctx context.Context, deviceID string) (string, error) {
+	var ch string
+	err := s.Pool.QueryRow(ctx, `SELECT ota_channel FROM devices WHERE id=$1`, deviceID).Scan(&ch)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return ch, err
+}
+
+func (s *Store) SetDeviceOTAChannel(ctx context.Context, deviceID, channel string) error {
+	ct, err := s.Pool.Exec(ctx, `UPDATE devices SET ota_channel=$2 WHERE id=$1`, deviceID, channel)
+	if err != nil {
+		return err
+	}
+	if ct.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // ---------- Telemetry / unknown ops / audit / flags ----------
