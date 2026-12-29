@@ -13,7 +13,7 @@ Everything the stock system apps of firmware 53145330037100520 were found to cal
 | Area | Covered |
 |---|---|
 | Native apps' GraphQL | 524 persisted operations, plus hard-coded doc ids and text queries. Replies follow the shapes recovered from the decompiled readers. 23 of the 524 are shipped but unused by any app. |
-| React Native apps' GraphQL (Store, gallery, first-time setup, system dialogs, avatar editor) | All 513 operations. `TestRelayDocuments` fails if an app reads a field that has neither data nor an entry in `relay_absent.go`. |
+| React Native apps' GraphQL (Store, gallery, first-time setup, reporting, avatar editor) | All 513 operations. `TestRelayDocuments` fails if an app reads a field that has neither data nor an entry in `relay_absent.go`. |
 | Platform SDK (`graph.oculus.com/...`) | Users, friends, achievements, leaderboards, challenges, purchases, groups, presence, invites, notifications |
 | Accounts | Sign-up, encrypted password login, PIN, sign-in by code (`/device`), sign-in by scanning a phone's code, several users per headset |
 | Social | Follows, blocks, privacy, groups, parties, messages, presence, reports |
@@ -136,4 +136,4 @@ Without `META_TEST_DATABASE_URL` the tests that need PostgreSQL are skipped. Eac
 
 ## Protocol extraction provenance
 
-Everything here was derived offline from the Quest 3 OTA (firmware 53145330037100520): JADX decompilation of the system apps, their `*_client_persist_ids.json` assets, and the Hermes bytecode of the six React Native bundles. No Meta code or assets are included.
+Everything here was derived offline from the Quest 3 OTA (firmware 53145330037100520): JADX decompilation of the system apps, their `*_client_persist_ids.json` assets, and the Hermes bytecode of the React Native bundles. No Meta code or assets are included.
