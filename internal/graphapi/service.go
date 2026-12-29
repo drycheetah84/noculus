@@ -24,6 +24,8 @@ type Service struct {
 	Blob          *blob.Store
 	Log           *slog.Logger
 	PublicBaseURL string
+	// OpenRegistration allows developers to create test users.
+	OpenRegistration bool
 
 	handlers   map[string]HandlerFunc
 	byName     map[string]OpMeta
@@ -124,6 +126,80 @@ func (s *Service) writeGraphQLError(w http.ResponseWriter, status int, code, mes
 	})
 }
 
+// withToken attaches the token's principal to ctx. Device tokens stand in for
+// the device owner so that handlers can read that user's data.
+func (s *Service) withToken(ctx context.Context, token string) context.Context {
+	if token == "" || s.Auth == nil {
+		return ctx
+	}
+	p, err := s.Auth.Resolve(ctx, token)
+	if err != nil {
+		return ctx
+	}
+	if p.User == nil && p.DeviceID != "" {
+		if d, derr := s.Store.DeviceByID(ctx, p.DeviceID); derr == nil && d.UserID != "" {
+			if u, uerr := s.Store.UserByID(ctx, d.UserID); uerr == nil && !u.Disabled {
+				p.User = &u
+			}
+		}
+	}
+	return WithPrincipal(ctx, p)
+}
+
+// serveText answers a request that carries query text instead of a doc id.
+// Legacy callers read a bare {"<field>": ...} object, the others {"data": ...}.
+func (s *Service) serveText(w http.ResponseWriter, r *http.Request, req *Request) {
+	d, err := parseText(req.Text, req.Variables)
+	if err != nil {
+		s.writeGraphQLError(w, http.StatusBadRequest, "BAD_REQUEST", err.Error(), "")
+		return
+	}
+	name := firstNonEmpty(d.name, req.OperationName, "text")
+	x := s.newExec(r.Context(), name, req)
+	out := x.runText(d)
+	if x.err != nil {
+		if req.Legacy {
+			status, code, msg := http.StatusInternalServerError, 2, "Internal server error"
+			if errors.Is(x.err, auth.ErrUnauthorized) {
+				status, code, msg = http.StatusUnauthorized, 190, "Authentication required"
+			}
+			s.writeJSON(w, status, map[string]any{"error": map[string]any{"message": msg, "type": "OAuthException", "code": code}})
+			return
+		}
+		s.writeOpError(w, x.err, name, "")
+		return
+	}
+	if len(x.unknown) > 0 {
+		s.unknownOps.Add(1)
+		s.Log.Warn("graphql text query with unknown fields", "operation", name, "fields", x.unknown, "app", req.AppHint)
+		b, _ := json.Marshal(map[string]any{"text": clip(req.Text, 8192), "unknown": x.unknown})
+		_ = s.Store.InsertUnknownOperation(r.Context(), "", name, "text:"+req.AppHint, b)
+	} else {
+		s.implOps.Add(1)
+	}
+	w.Header().Set("X-Private-GraphQL-Operation", name)
+	if req.Legacy {
+		s.writeJSON(w, http.StatusOK, out)
+		return
+	}
+	s.writeJSON(w, http.StatusOK, map[string]any{"data": out})
+}
+
+func (s *Service) writeOpError(w http.ResponseWriter, err error, op, docID string) {
+	w.Header().Set("X-Private-GraphQL-Operation", op)
+	switch {
+	case errors.Is(err, auth.ErrUnauthorized):
+		s.writeGraphQLError(w, http.StatusOK, "UNAUTHORIZED", "Authentication required", op)
+	case errors.Is(err, store.ErrNotFound):
+		s.writeGraphQLError(w, http.StatusOK, "NOT_FOUND", "Object not found", op)
+	case errors.Is(err, errQueryTooLarge):
+		s.writeGraphQLError(w, http.StatusOK, "BAD_REQUEST", err.Error(), op)
+	default:
+		s.Log.Error("graphql handler failed", "operation", op, "doc_id", docID, "err", err)
+		s.writeGraphQLError(w, http.StatusOK, "INTERNAL", "Internal server error", op)
+	}
+}
+
 func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.totalOps.Add(1)
 	if r.Method != http.MethodGet && r.Method != http.MethodPost {
@@ -136,20 +212,13 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Resolve optional access token. Invalid/unknown tokens leave the request anonymous;
-	// handlers that require a user return UNAUTHORIZED.
-	if req.AccessToken != "" {
-		if p, err := s.Auth.Resolve(r.Context(), req.AccessToken); err == nil {
-			// Device tokens may be bound to a user (device owner); expose that user to handlers.
-			if p.User == nil && p.DeviceID != "" {
-				if d, derr := s.Store.DeviceByID(r.Context(), p.DeviceID); derr == nil && d.UserID != "" {
-					if u, uerr := s.Store.UserByID(r.Context(), d.UserID); uerr == nil && !u.Disabled {
-						p.User = &u
-					}
-				}
-			}
-			r = r.WithContext(WithPrincipal(r.Context(), p))
-		}
+	// Invalid/unknown tokens leave the request anonymous; handlers that require
+	// a user return UNAUTHORIZED.
+	r = r.WithContext(s.withToken(r.Context(), req.AccessToken))
+
+	if req.Text != "" {
+		s.serveText(w, r, req)
+		return
 	}
 
 	op := ""
@@ -197,16 +266,7 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	data, err := h(r.Context(), s, req)
 	if err != nil {
-		w.Header().Set("X-Private-GraphQL-Operation", op)
-		switch {
-		case errors.Is(err, auth.ErrUnauthorized):
-			s.writeGraphQLError(w, http.StatusOK, "UNAUTHORIZED", "Authentication required", op)
-		case errors.Is(err, store.ErrNotFound):
-			s.writeGraphQLError(w, http.StatusOK, "NOT_FOUND", "Object not found", op)
-		default:
-			s.Log.Error("graphql handler failed", "operation", op, "doc_id", req.DocID, "err", err)
-			s.writeGraphQLError(w, http.StatusOK, "INTERNAL", "Internal server error", op)
-		}
+		s.writeOpError(w, err, op, req.DocID)
 		return
 	}
 	s.implOps.Add(1)

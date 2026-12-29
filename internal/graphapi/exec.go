@@ -36,6 +36,7 @@ type exec struct {
 	err     error
 	state   map[string]map[string]any
 	unknown []string
+	emitted int // objects emitted by a text query
 }
 
 // maxDepth bounds recursion through cyclic objects (user -> party -> user).
@@ -166,11 +167,16 @@ func (x *exec) user() *store.User {
 	return x.viewer
 }
 
-func (s *Service) runCatalog(ctx context.Context, name string, op catalogOp, req *Request) (any, error) {
+func (s *Service) newExec(ctx context.Context, name string, req *Request) *exec {
 	x := &exec{ctx: ctx, s: s, op: name, req: req, args: flattenArgs(req.Variables), viewer: UserFrom(ctx), state: map[string]map[string]any{}}
 	if p := PrincipalFrom(ctx); p != nil {
 		x.device = p.DeviceID
 	}
+	return x
+}
+
+func (s *Service) runCatalog(ctx context.Context, name string, op catalogOp, req *Request) (any, error) {
+	x := s.newExec(ctx, name, req)
 	out := map[string]any{}
 	for field, sel := range op.Shape {
 		fn, ok := roots[field]

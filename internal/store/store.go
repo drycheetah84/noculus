@@ -279,13 +279,14 @@ type SessionInfo struct {
 	UserID   string
 	DeviceID string
 	Kind     string
+	AppID    string
 	Expires  time.Time
 }
 
 func (s *Store) SessionByHash(ctx context.Context, tokenHash []byte) (SessionInfo, error) {
 	var si SessionInfo
-	err := s.Pool.QueryRow(ctx, `SELECT COALESCE(user_id::text,''), COALESCE(device_id,''), kind, expires_at
-		FROM sessions WHERE token_hash=$1 AND revoked_at IS NULL AND expires_at > now()`, tokenHash).Scan(&si.UserID, &si.DeviceID, &si.Kind, &si.Expires)
+	err := s.Pool.QueryRow(ctx, `SELECT COALESCE(user_id::text,''), COALESCE(device_id,''), kind, app_id, expires_at
+		FROM sessions WHERE token_hash=$1 AND revoked_at IS NULL AND expires_at > now()`, tokenHash).Scan(&si.UserID, &si.DeviceID, &si.Kind, &si.AppID, &si.Expires)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return si, ErrNotFound
 	}

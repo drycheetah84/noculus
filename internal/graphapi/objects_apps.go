@@ -82,8 +82,7 @@ func (x *exec) appObj(a store.App) Obj {
 		"iarc_cert":                    nil, "is_demo_of": nil, "environment_source": nil, "latest_active_try_before_you_buy_offer": nil,
 		"bundle_items": conn(nil), "platform_services": nil,
 		"ordered_dimensions": []Obj{{"dimension_key": "APP_USE", "untranslated_display_name": a.Category}},
-		"iap_entitlements":   []Obj{},
-	}
+			}
 	o["grouping"], o["application_grouping"] = func() any { return x.groupingObj(o) }, func() any { return x.groupingObj(o) }
 	bin := func() any {
 		if b := x.latestBinary(a); b != nil {
@@ -100,6 +99,7 @@ func (x *exec) appObj(a store.App) Obj {
 		}
 		return conn(nil)
 	}
+	o["iap_entitlements"] = func() any { return x.iapEntitlements(a.ID) }
 	o["is_viewer_entitled"] = func() any { return x.entitled(a.ID) }
 	o["entitlement"] = func() any {
 		if x.viewer == nil {
@@ -146,8 +146,47 @@ func (x *exec) channelObj(a store.App, name string) Obj {
 
 func (x *exec) groupingObj(app Obj) Obj {
 	id, _ := app["id"].(string)
-	return Obj{"id": id, "display_name": app["display_name"], "cloud_file_is_enabled": false, "reviews": nil, "destinations": conn(nil),
+	return Obj{"id": id, "display_name": app["display_name"], "cloud_file_is_enabled": false, "reviews": nil, "destinations": func() any { return x.subDestinations(id) },
 		"full_applications": conn([]Obj{app}), "group_applications": conn([]Obj{app}), "restrictions": []any{}}
+}
+
+func (x *exec) subDestinations(app string) Obj {
+	ds, err := x.s.Store.Destinations(x.ctx, app, "")
+	x.fail(err)
+	nodes := []Obj{}
+	for _, d := range ds {
+		if o, ok := x.destObj(app, d.APIName).(Obj); ok {
+			if d.DisplayName != "" {
+				o["destination_display_name"], o["destination_name"], o["name"] = d.DisplayName, d.DisplayName, d.DisplayName
+			}
+			nodes = append(nodes, o)
+		}
+	}
+	return conn(nodes)
+}
+
+func (x *exec) iapEntitlements(app string) []Obj {
+	out := []Obj{}
+	if x.viewer == nil {
+		return out
+	}
+	ps, err := x.s.Store.Purchases(x.ctx, app, x.viewer.ID)
+	x.fail(err)
+	names := map[string]string{}
+	if len(ps) > 0 {
+		defs, err := x.s.Store.Products(x.ctx, app, nil)
+		x.fail(err)
+		for _, d := range defs {
+			names[d.SKU] = d.Name
+		}
+	}
+	for _, p := range ps {
+		o := purchaseObj(p)
+		o["__typename"], o["display_name"], o["iap_type"] = "Entitlement", names[p.SKU], p.Type
+		o["item"].(Obj)["display_name"] = names[p.SKU]
+		out = append(out, o)
+	}
+	return out
 }
 
 func (x *exec) binaryFull(a store.App, b store.Binary) Obj {

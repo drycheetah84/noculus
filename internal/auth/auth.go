@@ -168,6 +168,7 @@ type Principal struct {
 	DeviceID string
 	Kind     string
 	Token    string
+	AppID    string // application the token was issued to, "" for other tokens
 }
 
 // Resolve validates an access token (user or device session) or an admin token.
@@ -180,7 +181,7 @@ func (s *Service) Resolve(ctx context.Context, token string) (*Principal, error)
 	if err != nil {
 		return nil, ErrUnauthorized
 	}
-	p := &Principal{DeviceID: si.DeviceID, Kind: si.Kind, Token: token}
+	p := &Principal{DeviceID: si.DeviceID, Kind: si.Kind, Token: token, AppID: si.AppID}
 	if si.UserID != "" {
 		u, err := s.Store.UserByID(ctx, si.UserID)
 		if err != nil || u.Disabled {
@@ -208,6 +209,11 @@ func NewAPIKeyHex() string {
 // optionally bound to a device. kind labels what the token was issued for
 // ("app", "device_scoped", "profile", "frl"); it resolves like any user session.
 func (s *Service) IssueUserToken(ctx context.Context, userID, deviceID, kind string, ttl time.Duration) (string, error) {
+	return s.IssueAppToken(ctx, userID, deviceID, kind, "", ttl)
+}
+
+// IssueAppToken is IssueUserToken for a token that identifies an application.
+func (s *Service) IssueAppToken(ctx context.Context, userID, deviceID, kind, appID string, ttl time.Duration) (string, error) {
 	if userID == "" {
 		return "", ErrUnauthorized
 	}
@@ -218,8 +224,21 @@ func (s *Service) IssueUserToken(ctx context.Context, userID, deviceID, kind str
 	if err != nil {
 		return "", err
 	}
-	if err := s.Store.CreateSession(ctx, h, userID, deviceID, kind, time.Now().Add(ttl)); err != nil {
+	if err := s.Store.CreateAppSession(ctx, h, userID, deviceID, kind, appID, time.Now().Add(ttl)); err != nil {
 		return "", err
 	}
 	return raw, nil
+}
+
+// ChangePassword verifies the current password, stores the new one and signs
+// every other session out. keepToken stays valid.
+func (s *Service) ChangePassword(ctx context.Context, u store.User, current, next, keepToken string) error {
+	if !VerifyPassword(u.PasswordHash, current) {
+		return ErrInvalidCredentials
+	}
+	hash, err := HashPassword(next)
+	if err != nil {
+		return err
+	}
+	return s.Store.ChangePassword(ctx, u.ID, hash, HashToken(keepToken))
 }

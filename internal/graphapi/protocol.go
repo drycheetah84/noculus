@@ -21,6 +21,8 @@ type Request struct {
 	AppHint       string
 	ContentType   string
 	RawKeys       []string
+	Text          string // query text sent instead of a doc id
+	Legacy        bool   // Text uses the q= syntax
 }
 
 const maxGraphQLBody = 16 << 20
@@ -98,11 +100,24 @@ func ParseRequest(r *http.Request) (*Request, error) {
 	for k := range params {
 		req.RawKeys = append(req.RawKeys, k)
 	}
-	req.DocID = firstNonEmpty(asString(params["client_doc_id"]), asString(params["doc_id"]), asString(params["docId"]), asString(params["doc"]), asString(params["q"]), req.DocID)
+	req.DocID = firstNonEmpty(asString(params["client_doc_id"]), asString(params["doc_id"]), asString(params["docId"]), req.DocID)
+	for _, k := range []string{"doc", "query", "q"} {
+		switch v := strings.TrimSpace(asString(params[k])); {
+		case v == "":
+		case strings.ContainsAny(v, "{("):
+			req.Text, req.Legacy = v, k == "q"
+		case req.DocID == "" && k != "query":
+			req.DocID = v // AppSafety sends persisted ids as doc=/q=
+		}
+	}
 	req.OperationName = firstNonEmpty(asString(params["fb_api_req_friendly_name"]), asString(params["friendly_name"]), asString(params["operation_name"]), asString(params["operationName"]), req.OperationName)
 	req.AccessToken = firstNonEmpty(asString(params["access_token"]), asString(params["accessToken"]), req.AccessToken)
 
-	switch v := params["variables"].(type) {
+	vars := params["variables"]
+	if vars == nil {
+		vars = params["query_params"]
+	}
+	switch v := vars.(type) {
 	case string:
 		s := strings.TrimSpace(v)
 		if s != "" {
