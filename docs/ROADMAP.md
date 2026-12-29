@@ -17,11 +17,13 @@ Status legend: `[x]` done, `[~]` partial/stub, `[ ]` todo.
 - [x] `/healthz`, `/readyz`, `/metrics`, unit tests, Docker/compose
 
 ## Checkpoint 2 — Full protocol fidelity
-- [ ] Exact response-shape verification for all 98 GraphQL operations against decompiled Java and live captures
-- [ ] Implement every OCMS operation (store catalog pagination, app metadata, assets, IAP, cloud backups upload/download, managed apps/config)
-- [ ] Implement every IdentityManagement / Horizon operation (profile sync, capabilities, MVAN, age gate, integrity gates)
-- [ ] Implement RLTrust consent flows (prompts, handlers, events, decisions)
-- [ ] AppSafety PHA verdict / post-install / periodic scan / uninstall handlers + package-part ingest protocol
+- [x] 111/111 persisted operations have registered handlers (98 from persisted-query assets + 13 AppSafety hard-coded doc ids)
+- [x] Q4B/ITAP managed store handlers (`ManagedApps`, `ManagedAppImages`, `CompanyApps`, `ItapDeviceConfigQuery`, `GetAppInstallStatus`, `GetDefaultAppsConfig`, `DefaultAppsConfig`, `AssignOptionalApp`, `CreateItapApp`, `UpdateItapApp`, ACS/WPS/battery ops) with inline-fragment `__typename` values
+- [x] AppSafety PHA verdict / post-install / periodic scan / uninstall / remote-removal / safety-signal / attestation handlers + package-part ingest
+- [~] Exact response-shape verification for every GraphQL operation against decompiled Java and live captures (root fields verified from callers for Q4B/AppSafety; granular fields for legacy oculus-schema store ops remain best-effort)
+- [~] OCMS operation detail: store catalog pagination, IAP, cloud backup upload path still needs live capture
+- [~] IdentityManagement / Horizon operations: profile/capabilities/MVAN/age-gate/integrity handlers present; exact field names need capture
+- [~] RLTrust consent flows: permissive empty handlers present; events/decisions persistence pending
 - [ ] DeviceAuth remote provisioning (`/remote_provisioning_registration_request`, `/remote_provisioning_register`) including DRK/DI3 challenge package formats
 - [ ] Device Auth token extension + `/ping` validation semantics
 - [ ] Public account-manager (Android `AccountManager`) compatibility layer for `auth.meta.com` / OAuth login flow

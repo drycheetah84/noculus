@@ -75,8 +75,15 @@ func TestRegistryIntegrity(t *testing.T) {
 	if len(BuiltinOperations) != 98 {
 		t.Fatalf("expected 98 builtin operations, got %d", len(BuiltinOperations))
 	}
+	if len(AppSafetyOperations) != 13 {
+		t.Fatalf("expected 13 AppSafety operations, got %d", len(AppSafetyOperations))
+	}
 	seen := map[string]bool{}
-	for _, op := range BuiltinOperations {
+	all := append(append([]OpMeta{}, BuiltinOperations...), AppSafetyOperations...)
+	if len(all) != 111 {
+		t.Fatalf("expected 111 total operations, got %d", len(all))
+	}
+	for _, op := range all {
 		if op.Name == "" || op.ClientDocID == "" {
 			t.Fatalf("incomplete operation metadata: %+v", op)
 		}
@@ -86,9 +93,12 @@ func TestRegistryIntegrity(t *testing.T) {
 		seen[op.ClientDocID] = true
 	}
 	s := NewService(nil, nil, nil, nil, nil, "https://api.example.test")
-	for _, op := range BuiltinOperations {
+	for _, op := range all {
 		if got := s.byDocID[op.ClientDocID]; got != op.Name {
 			t.Fatalf("byDocID[%s]=%q want %q", op.ClientDocID, got, op.Name)
+		}
+		if !s.HasHandler(op.Name) {
+			t.Errorf("operation %q (%s) has no registered handler", op.Name, op.ClientDocID)
 		}
 	}
 	if !s.HasHandler("ActiveEntitlements") || !s.HasHandler("UserAccountQuery") || !s.HasHandler("GetUserCloudBackups") {
@@ -96,6 +106,9 @@ func TestRegistryIntegrity(t *testing.T) {
 	}
 	if s.HasHandler("MvanSomeMadeUpOperation") {
 		t.Fatal("unexpected handler")
+	}
+	if got := s.Metrics().HandledOps; got < 111 {
+		t.Fatalf("expected at least 111 handled operations, got %d", got)
 	}
 }
 

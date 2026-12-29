@@ -58,10 +58,12 @@ func NewService(st *store.Store, ah *auth.Service, authority *pki.Authority, bl 
 		Store: st, Auth: ah, PKI: authority, Blob: bl, Log: log, PublicBaseURL: strings.TrimRight(publicBaseURL, "/"),
 		handlers: map[string]HandlerFunc{}, byName: map[string]OpMeta{}, byDocID: map[string]string{}, seenOps: map[string]int64{},
 	}
-	for _, op := range BuiltinOperations {
-		s.byName[op.Name] = op
-		if op.ClientDocID != "" {
-			s.byDocID[op.ClientDocID] = op.Name
+	for _, ops := range [][]OpMeta{BuiltinOperations, AppSafetyOperations} {
+		for _, op := range ops {
+			s.byName[op.Name] = op
+			if op.ClientDocID != "" {
+				s.byDocID[op.ClientDocID] = op.Name
+			}
 		}
 	}
 	s.registerHandlers()

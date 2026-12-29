@@ -37,7 +37,6 @@ func (s *Service) registerHandlers() {
 		"ShaderAssetFilesWithDate":    hAssetFilesList,
 		"DefaultApps":                 hDefaultApps,
 		"DefaultAppsList":             hDefaultApps,
-		"GetDefaultAppsConfig":        hDefaultAppsConfig,
 		"UpdatedDefaultAppsConfig":    hDefaultAppsConfig,
 		"DeviceManifest":              hDeviceManifest,
 		"SyncDeviceManifest":          hSuccess,
@@ -104,8 +103,37 @@ func (s *Service) registerHandlers() {
 		"CreateParcoScreenTimeBundleMutation":               hSuccess,
 		"CreateParcoScreenTimeMutation":                     hSuccess,
 		"FamilySendShareToSmartphoneNotification":           hSuccess,
-		// Config (device config queries seen in strings)
-		"ParfaitConfigQuery": hParfaitConfig,
+		// Q4B / ITAP managed store (hardware + facebook schemas)
+		"ManagedApps":                 hQ4bManagedApps,
+		"ManagedAppImages":            hQ4bManagedAppImages,
+		"DefaultAppsConfig":           hQ4bDefaultAppsNuxConfig,
+		"AssignOptionalApp":           hQ4bAssignOptionalApp,
+		"CompanyApps":                 hQ4bCompanyApps,
+		"CreateItapApp":               hQ4bCreateItapApp,
+		"UpdateItapApp":               hQ4bUpdateItapApp,
+		"ItapDeviceConfigQuery":       hQ4bItapDeviceConfig,
+		"GetDefaultAppsConfig":        hQ4bGetDefaultAppsConfig,
+		"GetAppInstallStatus":         hQ4bGetAppInstallStatus,
+		"OculusACSConfigQuery":        hQ4bOculusACSConfig,
+		"OculusACSIssueQuery":         hQ4bOculusACSIssue,
+		"OculusWpsAnonymousLocalIndexQuery":   hQ4bWPSAnonymous,
+		"OculusWpsAnonymousNoLocalIndexQuery": hQ4bWPSAnonymous,
+		"LowBatteryNotification":      hQ4bLowBatteryNotification,
+		"InsufficientNegotiatedPowerNotificationMutation": hQ4bInsufficientPower,
+		// AppSafety (hard-coded doc ids in GraphQLQueryAppSafetyClient)
+		"PackageQuery":               hasPackageQuery,
+		"AppsQuery":                  hasAppsQuery,
+		"ServerAttestationChallenge": hasAttestationChallenge,
+		"getAttestationToken":        hasAttestationToken,
+		"GetKeyboxPayload":           hasKeyboxPayload,
+		"GetRemovals":                hasGetRemovals,
+		"UpdateOnAppUninstalled":     hasUpdateOnAppUninstalled,
+		"PhaPeriodicScanToken":       hasPhaPeriodicScanToken,
+		"UpdateOnPhaPostInstall":     hasUpdateOnPhaPostInstall,
+		"PHAVerdictToken":            hasPHAVerdictToken,
+		"MatchAppRemovalMetadata":    hasMatchAppRemovalMetadata,
+		"UpdateRemovalStatus":        hasUpdateRemovalStatus,
+		"SafetySignal":               hasSafetySignal,
 	}
 	s.handlers = h
 }
@@ -177,6 +205,42 @@ func varStrings(req *Request, keys ...string) []string {
 
 func varID(req *Request, keys ...string) string {
 	return varString(req, keys...)
+}
+
+func varObject(req *Request, keys ...string) map[string]any {
+	for _, k := range keys {
+		if m, ok := req.Variables[k].(map[string]any); ok && m != nil {
+			return m
+		}
+	}
+	return map[string]any{}
+}
+
+func objString(m map[string]any, keys ...string) string {
+	for _, k := range keys {
+		if s := asString(m[k]); s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+func objStrings(m map[string]any, keys ...string) []string {
+	for _, k := range keys {
+		switch x := m[k].(type) {
+		case []any:
+			out := make([]string, 0, len(x))
+			for _, e := range x {
+				if s := asString(e); s != "" {
+					out = append(out, s)
+				}
+			}
+			return out
+		case []string:
+			return x
+		}
+	}
+	return nil
 }
 
 func imageObj(uri string) map[string]any {

@@ -47,6 +47,55 @@ Response parsing behavior in stock clients:
 - Missing `data` and non-empty `errors` → exception; GraphQL `errors[].extensions.severity == "CRITICAL"` triggers critical failure.
 - Some `extensions`/`error` shapes are also parsed from top-level `error` JSON objects.
 
+## GraphQL inline fragments and `__typename` hashes (OCMS/Q4B)
+
+OCMS validates inline fragments by hashing the `__typename` string with Java's `String.hashCode()` and comparing to a compiled constant (`AnonymousClass000.A09`). Responses MUST carry the exact `__typename` for those objects or the client treats the inline data as absent:
+
+| `__typename` | Java hashCode | Where required |
+|---|---|---|
+| `HWMOculusDevice` | `-1554565315` | `itap_company.itap_device` (ItapDeviceConfigQuery), `me.hwm_device` (GetDefaultAppsConfig), `itap_device` (GetAppInstallStatus) |
+| `HWMRemoteApp` | `25904253` | `itap_company.managed_apps.edges[].node` (CompanyApps), ManagedApps nodes |
+
+Verified Q4B response shapes:
+
+- `ManagedApps` (`xhw_q4b_get_managed_apps`): `{ apps: { nodes: [node] }, available_apps: { nodes: [node] } }`. Node: `id, name, package_name, origin, is_optional, show_user_consent, force_retry, update_action, interaction_modes, images { cover_square_image, medium_landscape_image, thumbnail, icon_image, cover_landscape_image, ... }, main_binary { id, package_name, version_name, version_code, last_updated, download_uri, checksum, total_download_size, headers [{ key, value }], assets_path_by_filename }, expansion_files { nodes [{ id, assets_path_by_filename, download_uri, checksum, headers, total_download_size }] }`.
+- `ManagedAppImages` (same root): `apps.nodes[].images` (cover_landscape_image, cover_square_image, icon_image, etc.).
+- `ItapDeviceConfigQuery` (var `device_serial`): `itap_company.itap_device.__typename="HWMOculusDevice" -> management_info.device_config.id`.
+- `GetDefaultAppsConfig`: `me.hwm_device.__typename="HWMOculusDevice" -> management_info.device_config.default_apps_config[]` with `{ id, is_shown }`.
+- `GetAppInstallStatus` (var `serial`): `itap_company.itap_device.__typename="HWMOculusDevice" -> installed_apps[]` with `id, app { package_name, name }, installed_version, status, error_description`.
+- `CompanyApps`: `itap_company.managed_apps.edges[].node` with `__typename="HWMRemoteApp", package_name, id, application_binary { __typename="XHWHWMManagedStoreApp", id }`.
+- `AssignOptionalApp`: input `{ managed_app_ids: [id] }`; response `xhw_q4b_assign_managed_app.available_apps.nodes[]`.
+- `CreateItapApp` / `UpdateItapApp`: input `{ remote_app_id, app_name, app_package_name, app_version_code, download_uri, resource_id, ... }`; response `create_library_app.remote_app.application_binary` / `update_library_app.remote_app.application_binary`.
+
+## AppSafety GraphQL operations (`GraphQLQueryAppSafetyClient`)
+
+AppSafety sends JSON to `graph.oculus.com/graphql` (`GraphQLQuery` class; GET for reads, POST for mutations):
+`{"doc_id":"...","variables":"<json string>","access_token":"..."}`. The variables object is serialised as a JSON *string* by Gson. Doc IDs are hard-coded:
+
+| Operation | doc_id | Variables | Response root |
+|---|---|---|---|
+| `PackageQuery` | `24767173032940064` | `packages: string[]` | `xoc_apps_for_package_names: [Application]`, `viewer` |
+| `AppsQuery` | `24994116416935932` | `package_integrity_query: string` (JSON array of `{package_name, package_hash}`) | `xoc_apps_integrity_info_for_package_names: [AppIntegrityInfo]`, `viewer` |
+| `ServerAttestationChallenge` | `7677950845590217` | `package_name, trace_id` | `me.hwm_device.device_attestation_challenge_nonce` |
+| `getAttestationToken` | `7295135397248539` | `json, trace_id` | `me.hwm_device.device_attestation_jwt` |
+| `GetKeyboxPayload` (friendly name `ServerAttestationChallenge`) | `4876850989050295` | `provision_payload_request_jwt` | `me.hwm_device.remote_kb_provision_payload` |
+| `GetRemovals` | `4779559412109511` | — | `me.hwm_device.remote_removals[]` |
+| `UpdateOnAppUninstalled` | `25113412448305222` | `payload_json` | `xhw_on_app_uninstalled_mutation: bool` |
+| `PhaPeriodicScanToken` | `24317976577835823` | `json` | `xhw_pha_periodic_scan: string` (JSON map hash→`{pha_category, pha_verdict, should_upload}`) |
+| `UpdateOnPhaPostInstall` | `9137815109679631` | `post_install_request_payload_json` | `xhw_device_app_pha_post_install_mutation: string` (JSON `{is_success}`) |
+| `PHAVerdictToken` | `7228901730564765` | `json` | `xhw_device_app_pha_verdict_token_mutation: string` (JSON `{pha_category, pha_verdict, should_upload, verification_nonce}`; verdicts `NOT_CHECKED`/`NOT_PHA`/`PHA`) |
+| `MatchAppRemovalMetadata` | `4690783344322401` | `input.spec_id`, `input.app_metadata` | `remote_removal_app_metadata_update.match_result_code` (`0` matched, `1` not matched, `-1` disabled, `-2` failed) |
+| `UpdateRemovalStatus` | `6627742153935097` | `input.spec_id`, `input.removal_status_code` | ignored |
+| `SafetySignal` | `4518497121595512` | `version` | `me.hwm_device.safety_signal_config: string` (JSON, parsed with lower_case_with_underscores into `signals_settings`) |
+
+AppSafety Gson models (response fields):
+- `Application`: `android_binaries { nodes [{ id, signer_certificate_fingerprints[] }] }`, `is_approved`, `is_published`, `is_viewer_entitled`, `latest_binary { signer_certificate_fingerprints[] }`, `organization { id, is_viewer_member }`, `package_name`, `viewer_release_channel { channel_name }`.
+- `viewer`: `is_fb_employee`, `is_oculus_developer`, `user.test_user_organization.edges[].node.id`.
+- `AppIntegrityInfo`: `application`, `closest_authentic_app_display_name`, `closest_authentic_app_fbid`, `closest_authentic_app_is_viewer_entitled`, `closest_authentic_package_name`, `is_app_allowed_by_devs`, `package_name`, `should_upload_package_manifest`.
+- Remote removal spec: `{ id, type: "ANDROID_PACKAGE", package_name }` (any other attribute makes the stock parser drop the spec).
+
+**Attestation limitation:** `PlatformAttestation.isValidAttestationJWTToken` verifies `device_attestation_jwt` with `SHA256withRSA/PSS` (salt 222) against a hard-coded `FRL_ATTESTATION_SERVER_PUB_KEY`. A private backend cannot mint tokens accepted by the stock key; the server returns a structurally valid JWT and the client degrades to PHA `NOT_CHECKED` (non-blocking). For full PHA verdicts, the OTA build must replace that key constant (or the verification) with the private attestation key. The server currently returns no verdict-token signing either (verdict token is plain JSON consumed after attestation).
+
 ## DeviceAuthServer protocol (`DeviceAuthServer_DeviceAuthServer.apk`)
 
 Endpoint host: `graph.facebook-hardware.com` (or `graph.<server>.<...>.facebook-hardware.com` in sandbox). All POST are JSON (Gson + Volley `JsonObjectRequest`), 30s timeout, 5 retries.
