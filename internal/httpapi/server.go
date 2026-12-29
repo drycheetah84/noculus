@@ -65,8 +65,11 @@ func (s *Server) routes() {
 	mux.HandleFunc("POST /login_request", s.handleLoginRequestChallenge)
 	mux.HandleFunc("POST /register", s.handleDeviceRegister)
 	mux.HandleFunc("POST /login", s.handleDeviceLogin)
-	mux.HandleFunc("POST /remote_provisioning_registration_request", s.handleRemoteProvisioningNotImplemented)
-	mux.HandleFunc("POST /remote_provisioning_register", s.handleRemoteProvisioningNotImplemented)
+	mux.HandleFunc("POST /remote_provisioning_registration_request", s.handleRemoteProvisioningChallengeRequest)
+	mux.HandleFunc("POST /remote_provisioning_register", s.handleRemoteProvisioningRegister)
+	// Server signing public key used for JWT packages (OTA patch anchor for
+	// DeviceCertServerConstants.FRL_EUREKA_SERVER_KEY) and for AppSafety JWT verification.
+	mux.HandleFunc("GET /pki/server-signing.pub.pem", s.handleServerSigningPubPEM)
 	mux.HandleFunc("GET /ping", s.handlePing)
 	mux.HandleFunc("POST /ping", s.handlePing)
 

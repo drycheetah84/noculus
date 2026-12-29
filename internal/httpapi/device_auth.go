@@ -297,10 +297,6 @@ func (s *Server) handleDeviceLogin(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) handleRemoteProvisioningNotImplemented(w http.ResponseWriter, r *http.Request) {
-	writeAPIError(w, http.StatusNotImplemented, "remote provisioning registration is not implemented yet", "NotImplemented", 501)
-}
-
 func (s *Server) handlePing(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"success": true})
 }

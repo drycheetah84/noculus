@@ -24,13 +24,20 @@ import (
 // device-identity certificates issued to private-network headsets. It is NOT
 // related to RUBY controller pairing certs, which never leave the device.
 type Authority struct {
-	Dir         string
-	RootCert    *x509.Certificate
-	RootKey     *ecdsa.PrivateKey
-	InterCert   *x509.Certificate
-	InterKey    *ecdsa.PrivateKey
-	RootPEM     []byte
-	InterPEM    []byte
+	Dir       string
+	RootCert  *x509.Certificate
+	RootKey   *ecdsa.PrivateKey
+	InterCert *x509.Certificate
+	InterKey  *ecdsa.PrivateKey
+	RootPEM   []byte
+	InterPEM  []byte
+
+	// ServerKey signs remote-provisioning JWT packages (RS256) that the stock
+	// DeviceCert client verifies with the issuer public key for
+	// "FRL_EUREKA_SERVER_KEY" (DeviceCertServerConstants.FRL_EUREKA_SERVER_KEY,
+	// replaced with ServerPubPEM in a private OTA build).
+	ServerKey    *rsa.PrivateKey
+	ServerPubPEM []byte
 }
 
 func LoadOrCreate(dir string) (*Authority, error) {
@@ -62,7 +69,61 @@ func LoadOrCreate(dir string) (*Authority, error) {
 	if _, err := a.InterCert.Verify(x509.VerifyOptions{Roots: roots, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageAny}}); err != nil {
 		return nil, fmt.Errorf("intermediate does not chain to root: %w", err)
 	}
+	if err := a.loadOrCreateServerKey(); err != nil {
+		return nil, fmt.Errorf("server signing key: %w", err)
+	}
 	return a, nil
+}
+
+func (a *Authority) loadOrCreateServerKey() error {
+	keyPath := filepath.Join(a.Dir, "server_sign.key")
+	pubPath := filepath.Join(a.Dir, "server_sign.pub.pem")
+	if fileExists(keyPath) {
+		data, err := os.ReadFile(keyPath)
+		if err != nil {
+			return err
+		}
+		blk, _ := pem.Decode(data)
+		if blk == nil {
+			return errors.New("invalid server signing key PEM")
+		}
+		var key *rsa.PrivateKey
+		if k, err := x509.ParsePKCS8PrivateKey(blk.Bytes); err == nil {
+			rsaKey, ok := k.(*rsa.PrivateKey)
+			if !ok {
+				return errors.New("server signing key is not RSA")
+			}
+			key = rsaKey
+		} else if k, err := x509.ParsePKCS1PrivateKey(blk.Bytes); err == nil {
+			key = k
+		} else {
+			return errors.New("cannot parse server signing key")
+		}
+		a.ServerKey = key
+	} else {
+		key, err := rsa.GenerateKey(rand.Reader, 3072)
+		if err != nil {
+			return err
+		}
+		der, err := x509.MarshalPKCS8PrivateKey(key)
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), 0o600); err != nil {
+			return err
+		}
+		a.ServerKey = key
+	}
+	pubDER, err := x509.MarshalPKIXPublicKey(&a.ServerKey.PublicKey)
+	if err != nil {
+		return err
+	}
+	a.ServerPubPEM = pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: pubDER})
+	// Keep the public key sidecar in sync (also convenient for OTA patch tooling).
+	if err := os.WriteFile(pubPath, a.ServerPubPEM, 0o644); err != nil {
+		return err
+	}
+	return nil
 }
 
 func fileExists(p string) bool {
@@ -306,9 +367,17 @@ func (a *Authority) IssueDeviceCert(req DeviceCertRequest) (certPEM, keyPEM []by
 		keyPEM = pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(priv)})
 		subject = pkix.Name{CommonName: req.CommonName, Organization: []string{"Private Horizon Device"}}
 	}
+	certPEM, cert, err = a.IssueDeviceCertFromPublicKey(pub, subject, req)
+	return certPEM, keyPEM, cert, err
+}
+
+// IssueDeviceCertFromPublicKey signs a device-identity certificate for an
+// existing public key (used by remote provisioning, where the device keeps the
+// private key and only sends device_identity_pubkey).
+func (a *Authority) IssueDeviceCertFromPublicKey(pub crypto.PublicKey, subject pkix.Name, req DeviceCertRequest) (certPEM []byte, cert *x509.Certificate, err error) {
 	serial, err := randomSerial()
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, err
 	}
 	validity := req.Validity
 	if validity <= 0 {
@@ -329,16 +398,16 @@ func (a *Authority) IssueDeviceCert(req DeviceCertRequest) (certPEM, keyPEM []by
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, a.InterCert, pub, a.InterKey)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, err
 	}
 	cert, err = x509.ParseCertificate(der)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, err
 	}
 	certPEM = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
 	// Append intermediate for client convenience.
 	certPEM = append(certPEM, a.InterPEM...)
-	return certPEM, keyPEM, cert, nil
+	return certPEM, cert, nil
 }
 
 type RevokedEntry struct {

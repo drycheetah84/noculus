@@ -120,6 +120,22 @@ Cert chain validation in DeviceAuthServer uses pinned roots for:
 
 For the private network, these trust anchors are replaced by the private root CA at OTA build time, and `/register` + `/login_request` + `/login` above issue/accept private-CA device identity certificates.
 
+## Remote provisioning (DRK / DI3) — implemented
+
+From `DeviceAuth.drkRegisterChallengeRequest`, `DeviceCert.createRegistrationChallengeRequestPackage`, `DeviceCert.createRegistrationPackage`, `DeviceCert.validateJWTAndExtractClaims`, `DeviceCert.installAllCertificates`:
+
+1. `POST /remote_provisioning_registration_request`
+   - Request: `{access_token, registration_challenge_request_pkg}`
+   - `registration_challenge_request_pkg` = JWT with header `{typ:"JWT",alg:"none"}` and claims `{serial, product, registration_nonce}` (URL-safe base64 with padding, empty signature).
+   - Response: `{registration_challenge_pkg}` = server-signed RS256 JWT (issuer `FRL_EUREKA_SERVER_KEY`) with claims `{serial, product, registration_nonce, registration_challenge, di3_preferred}`. The device verifies it with the pinned public key for the issuer (`DeviceCertServerConstants.FRL_EUREKA_SERVER_KEY`) and checks `serial`; `registration_nonce` must be the device nonce it generated via `IDeviceCert.createNonce(REGISTRATION, 3600, true, 32)`.
+2. `POST /remote_provisioning_register`
+   - Request: `{access_token, registration_pkg, drk_cert | user_access_token}` or DI3 without those fields.
+   - `registration_pkg` = JWT with claims `{serial, product, challenge, challenge_sig, sig_algorithm, device_identity_pubkey, soc_serial?, pairing_identity_pubkey?}`, plus either `iss:"DRK"` (signed with the device DRK, alg RS256 in header, signature over `header.payload`) or DI3 evidence `bcc_chain`, `cbor_receipt`, `cbor_receipt_sig` (alg `none`).
+   - `challenge_sig` is base64 (std, no wrap) over the UTF-8 `challenge` string, signed with the identity key: RSA PKCS#1 v1.5 or ECDSA ASN.1 with SHA-256 (`getSigningAlgorithm()` returns `SHA256withECDSA` on ECC devices).
+   - `drk_cert` is URL-safe base64 of the DRK X.509 DER certificate (Java `Base64.encodeToString(encoded, 8)`), not PEM.
+   - Response: `{device_identity_cert_pkg}` = server-signed RS256 JWT with claims `{serial, device_identity_cert, pairing_identity_cert?}`. `installAllCertificates` validates the server signature, checks `serial`, parses the certificate(s) and requires the public key to equal the device's existing keystore key.
+3. Private trust anchor requirement: a private server cannot sign with Meta's FRL keys. The OTA build must replace the `FRL_EUREKA_SERVER_KEY` public key constant in `DeviceCertServerConstants` with the key served at `GET /pki/server-signing.pub.pem`. No private key material ever leaves `META_PKI_DIR`. DI3/DICE chains are rooted in vendor provisioning roots not controlled by a private server, so DI3 evidence is checked for presence/shape only (server logs it and issues the cert).
+
 ## Other endpoints observed in strings
 
 - AppSafety: `https://rupload.facebook.com/oculus_package_parts` (package-part upload), GraphQL host `graph.facebook-hardware.com`, `https://graph.facebook-hardware.com`, safety signal sync.

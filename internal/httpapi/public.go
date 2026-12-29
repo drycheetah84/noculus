@@ -240,6 +240,11 @@ func (s *Server) handleIntermediatePEM(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(s.PKI.InterPEM)
 }
 
+func (s *Server) handleServerSigningPubPEM(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/x-pem-file")
+	_, _ = w.Write(s.PKI.ServerPubPEM)
+}
+
 func (s *Server) handleCRL(w http.ResponseWriter, r *http.Request) {
 	certs, err := s.Store.RevokedCertificates(r.Context())
 	if err != nil {

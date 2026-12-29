@@ -24,8 +24,8 @@ Status legend: `[x]` done, `[~]` partial/stub, `[ ]` todo.
 - [~] OCMS operation detail: store catalog pagination, IAP, cloud backup upload path still needs live capture
 - [~] IdentityManagement / Horizon operations: profile/capabilities/MVAN/age-gate/integrity handlers present; exact field names need capture
 - [~] RLTrust consent flows: permissive empty handlers present; events/decisions persistence pending
-- [ ] DeviceAuth remote provisioning (`/remote_provisioning_registration_request`, `/remote_provisioning_register`) including DRK/DI3 challenge package formats
-- [ ] Device Auth token extension + `/ping` validation semantics
+- [x] DeviceAuth remote provisioning (`/remote_provisioning_registration_request`, `/remote_provisioning_register`) including DRK/DI3 challenge package formats (server-side JWT flow; private OTA must pin `ServerPubPEM` as `FRL_EUREKA_SERVER_KEY` and DI3 evidence is accepted structurally)
+- [~] Device Auth token extension + `/ping` validation semantics (ping responds ok; token extension/TTL refresh not yet enforced)
 - [ ] Public account-manager (Android `AccountManager`) compatibility layer for `auth.meta.com` / OAuth login flow
 - [ ] `UserServer2` profile/avatar sync handlers
 - [ ] Cloud backup upload endpoint (currently metadata/list/fetch/delete only; upload path needs capture)

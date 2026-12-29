@@ -2,10 +2,15 @@ package pki
 
 import (
 	"crypto"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/pem"
+	"strings"
 	"testing"
 	"time"
 )
@@ -83,6 +88,112 @@ func TestAuthorityIssuanceAndCRL(t *testing.T) {
 	}
 	if len(crl.RevokedCertificateEntries) != 1 {
 		t.Fatalf("revoked entries=%d", len(crl.RevokedCertificateEntries))
+	}
+}
+
+func TestJWTSignVerifyAndFormat(t *testing.T) {
+	a, err := LoadOrCreate(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(a.ServerPubPEM) == 0 || a.ServerKey == nil {
+		t.Fatal("server signing key not initialised")
+	}
+	token, err := a.SignJWT(map[string]any{
+		"iss":                    "FRL_EUREKA_SERVER_KEY",
+		"serial":                 "SN-123",
+		"registration_challenge": "challenge-value",
+		"registration_nonce":     "nonce-value",
+		"di3_preferred":          false,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		t.Fatalf("expected 3 JWT segments, got %d", len(parts))
+	}
+	// Java's Base64 URL_SAFE|NO_WRAP emits padded segments.
+	for i, p := range parts[:2] {
+		if strings.ContainsAny(p, "+/") {
+			t.Fatalf("segment %d is not URL-safe", i)
+		}
+		if len(p)%4 != 0 {
+			t.Fatalf("segment %d is not padded like Android URL_SAFE output: len=%d", i, len(p))
+		}
+	}
+	j, err := DecodeJWT(token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j.ClaimString("serial") != "SN-123" || j.Header["alg"] != "RS256" {
+		t.Fatalf("unexpected claims/header: %+v %+v", j.Claims, j.Header)
+	}
+	if err := j.VerifyRS256(&a.ServerKey.PublicKey); err != nil {
+		t.Fatalf("verify own JWT: %v", err)
+	}
+	if err := j.VerifyRS256(&a.ServerKey.PublicKey); err != nil {
+		t.Fatalf("repeat verify: %v", err)
+	}
+	tampered := token[:len(token)-4] + "AAAA"
+	if tj, err := DecodeJWT(tampered); err == nil {
+		if err := tj.VerifyRS256(&a.ServerKey.PublicKey); err == nil {
+			t.Fatal("tampered JWT verified")
+		}
+	}
+	// Public PEM parses and verifies too.
+	pub, err := ParseRSAPublicKeyPEM(a.ServerPubPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := j.VerifyRS256(pub); err != nil {
+		t.Fatalf("verify with exported PEM: %v", err)
+	}
+}
+
+func TestIssueDeviceCertFromPublicKeyECDSAAndRSA(t *testing.T) {
+	a, err := LoadOrCreate(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ecKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, pub := range map[string]crypto.PublicKey{"ecdsa": &ecKey.PublicKey, "rsa": &rsaKey.PublicKey} {
+		certPEM, cert, err := a.IssueDeviceCertFromPublicKey(pub, pkix.Name{CommonName: "SN-" + name, Organization: []string{"Private Horizon Device"}}, DeviceCertRequest{CommonName: "SN-" + name})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		certs, err := ParseCertificatesPEM(certPEM)
+		if err != nil {
+			t.Fatalf("%s parse: %v", name, err)
+		}
+		if len(certs) != 2 {
+			t.Fatalf("%s: expected leaf+intermediate, got %d", name, len(certs))
+		}
+		if _, err := a.VerifyChains(certs); err != nil {
+			t.Fatalf("%s verify chain: %v", name, err)
+		}
+		if cert.Subject.CommonName != "SN-"+name {
+			t.Fatalf("%s: cn=%q", name, cert.Subject.CommonName)
+		}
+		switch k := pub.(type) {
+		case *ecdsa.PublicKey:
+			got, ok := cert.PublicKey.(*ecdsa.PublicKey)
+			if !ok || !got.Equal(k) {
+				t.Fatalf("%s: public key not preserved", name)
+			}
+		case *rsa.PublicKey:
+			got, ok := cert.PublicKey.(*rsa.PublicKey)
+			if !ok || !got.Equal(k) {
+				t.Fatalf("%s: public key not preserved", name)
+			}
+		}
 	}
 }
 
