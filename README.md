@@ -97,7 +97,7 @@ internal/auth/            Argon2id password hashing, opaque session tokens
 internal/pki/             private root/intermediate CA, device cert issuance, CRL, challenge signature verification
 internal/blob/            content-addressed blob store
 internal/ota/             OSUpdater release-check protocol: fields parser, OTA package inspection, release selection
-internal/graphapi/        persisted-query registry (98 ops), request parsing, handlers
+internal/graphapi/        persisted-query registry, request parsing, handlers
 internal/httpapi/         HTTP server, middleware, DeviceAuth endpoints, admin/public APIs, metrics
 docs/PROTOCOL.md          reverse-engineered protocol notes
 docs/ROADMAP.md           completion checklist

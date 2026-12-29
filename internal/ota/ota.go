@@ -54,10 +54,14 @@ func NormalizeDeviceType(s string) string {
 	return strings.Trim(s, ".")
 }
 
-// ParseFields parses the `fields` query parameter, e.g.
+// ParseFields parses the `fields` query parameter. The build analysed
+// (53145330037100520) sends the device type and current version as separate
+// query parameters and only the modifiers in `fields`:
 //
-//	update_interval,ota.eureka.version(123).sdk_version(34).show_all_paths(false){download_uri,target_version}
+//	update_interval,ota.sdk_version(34).security_patch_time(2026-10-08).show_all_paths(false){download_uri,...}
 //	update_interval,app_update.os_build_number(123){application_id,download_uri}
+//
+// Older clients inlined them (`ota.eureka.version(123)...`); both are accepted.
 func ParseFields(fields string) (Query, error) {
 	q := Query{Args: map[string]string{}}
 	fields = strings.TrimSpace(fields)
@@ -178,7 +182,7 @@ type Release struct {
 	PayloadOffset          int64
 	PayloadSize            int64
 	Headers                []string
-	InstallType            *int
+	InstallType            string
 	FileChecksum           string
 	ReleaseTag             string
 	FormattedBuildNumber   string
@@ -242,17 +246,23 @@ func Select(q Query, fullOnly bool, now time.Time, releases []Release) []Release
 	return cands
 }
 
-// ReleaseInfo renders the OSReleaseInfo JSON object. Versions are emitted as
-// decimal strings: HorizonOS build numbers exceed 2^53 and Gson accepts a
-// quoted number for both long and String fields.
+// CreationTimeLayout is the format OSUpdateManager parses creation_time with
+// (Java "yyyy-MM-dd'T'HH:mm:ssZ") on device-owner managed headsets.
+const CreationTimeLayout = "2006-01-02T15:04:05-0700"
+
+// ReleaseInfo renders the OSReleaseInfo JSON object (Gson model
+// com.oculus.updater.net.provider.methods.OSReleaseInfo). target_version and
+// base_version are Java longs; they are emitted as decimal strings because
+// HorizonOS build numbers exceed 2^53 and Gson parses a quoted number into a
+// long. release_cms_id is always present: the client unboxes it unchecked.
 func ReleaseInfo(r Release, downloadURI string) map[string]any {
 	opts := map[string]any{
 		"offset":  r.PayloadOffset,
 		"size":    r.PayloadSize,
 		"headers": append([]string{}, r.Headers...),
 	}
-	if r.InstallType != nil {
-		opts["type"] = *r.InstallType
+	if r.InstallType != "" {
+		opts["type"] = r.InstallType
 	}
 	display := r.BuildNumberDisplayName
 	if display == "" {
@@ -270,7 +280,8 @@ func ReleaseInfo(r Release, downloadURI string) map[string]any {
 		"file_checksum":             r.FileChecksum,
 		"release_channel_id":        r.Channel,
 		"release_channel_name":      r.Channel,
-		"creation_time":             r.CreatedAt.Unix(),
+		"creation_time":             r.CreatedAt.UTC().Format(CreationTimeLayout),
+		"release_cms_id":            0,
 		"release_tag":               r.ReleaseTag,
 		"formatted_build_number":    formatted,
 		"build_number_display_name": display,
@@ -387,4 +398,23 @@ func MetadataVersions(md map[string]string) (device string, target, base int64) 
 	target, _ = strconv.ParseInt(strings.TrimSpace(md["post-build-incremental"]), 10, 64)
 	base, _ = strconv.ParseInt(strings.TrimSpace(md["pre-build-incremental"]), 10, 64)
 	return
+}
+
+// Update-check interval bounds, in minutes. IdleUpdateManager ignores (and
+// reports) an update_interval that is <= 0 or above three days.
+const (
+	MinUpdateIntervalMinutes     = 1
+	MaxUpdateIntervalMinutes     = 3 * 24 * 60
+	DefaultUpdateIntervalMinutes = 24 * 60
+)
+
+// ClampUpdateInterval forces minutes into the range the client accepts.
+func ClampUpdateInterval(minutes int64) int64 {
+	if minutes < MinUpdateIntervalMinutes {
+		return DefaultUpdateIntervalMinutes
+	}
+	if minutes > MaxUpdateIntervalMinutes {
+		return MaxUpdateIntervalMinutes
+	}
+	return minutes
 }

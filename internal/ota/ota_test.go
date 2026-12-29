@@ -23,6 +23,21 @@ func TestParseFieldsOS(t *testing.T) {
 	}
 }
 
+// The exact selector built by OSUpdateProvider in build 53145330037100520:
+// no device type and no version() in fields.
+func TestParseFieldsStockClient(t *testing.T) {
+	q, err := ParseFields("update_interval,ota.sdk_version(34).security_patch_time(2026-10-08).show_all_paths(false).requested_version(9).delay_in_days(2){download_uri,target_version,base_version,extra_install_options,file_checksum,release_channel_id,release_channel_name,creation_time,release_tag,formatted_build_number,build_number_display_name,controller_fw_version,semantic_version}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if q.Kind != KindOS || q.DeviceType != "" || q.HasVersion || q.SDKVersion != 34 || q.SecurityPatch != "2026-10-08" || q.ShowAllPaths || q.RequestedVersion != 9 || q.DelayInDays != 2 || len(q.Selection) != 13 {
+		t.Fatalf("bad query: %+v", q)
+	}
+	if ClampUpdateInterval(0) != 1440 || ClampUpdateInterval(86400) != 4320 || ClampUpdateInterval(60) != 60 {
+		t.Fatal("interval clamp")
+	}
+}
+
 func TestParseFieldsVariants(t *testing.T) {
 	q, err := ParseFields("update_interval,ota.ota.eureka.user.version(5){download_uri}")
 	if err != nil || q.DeviceType != "eureka.user" {
@@ -131,13 +146,16 @@ func TestInspectZipAndRaw(t *testing.T) {
 }
 
 func TestReleaseInfo(t *testing.T) {
-	typ := 1
-	m := ReleaseInfo(Release{ID: "x", Channel: "stable", TargetVersion: 53145330037100520, PayloadOffset: 10, PayloadSize: 20, Headers: []string{"A=b"}, InstallType: &typ}, "https://h/ota/payload/x")
+	typ := "full"
+	m := ReleaseInfo(Release{ID: "x", Channel: "stable", TargetVersion: 53145330037100520, PayloadOffset: 10, PayloadSize: 20, Headers: []string{"A=b"}, InstallType: typ, CreatedAt: time.Date(2026, 12, 9, 0, 2, 11, 0, time.UTC)}, "https://h/ota/payload/x")
 	if m["target_version"] != "53145330037100520" || m["base_version"] != "0" || m["build_number_display_name"] != "53145330037100520" {
 		t.Fatalf("versions: %v", m)
 	}
+	if m["creation_time"] != "2026-12-09T00:02:11+0000" || m["release_cms_id"] != 0 {
+		t.Fatalf("creation_time/release_cms_id: %v %v", m["creation_time"], m["release_cms_id"])
+	}
 	opts := m["extra_install_options"].(map[string]any)
-	if opts["offset"] != int64(10) || opts["size"] != int64(20) || opts["type"] != 1 {
+	if opts["offset"] != int64(10) || opts["size"] != int64(20) || opts["type"] != "full" {
 		t.Fatalf("opts: %v", opts)
 	}
 }

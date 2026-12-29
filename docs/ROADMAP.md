@@ -40,8 +40,12 @@ Status legend: `[x]` done, `[~]` partial/stub, `[ ]` todo.
 - [x] OTA payload download endpoint with Range support + `extra_install_options` (offset/size/headers derived from the uploaded A/B OTA zip)
 - [x] Admin: streamed OTA upload, list/publish/unpublish/delete releases, channels, per-device channel assignment
 - [x] Serve NuxOta `pacific_day_zero_update_complete` (200 OK)
-- [~] Verify against the real `OSUpdater` APK / `vros.os.update.UpdateInstallOptions` (open items listed in `docs/RESEARCH_OTA.md`): `file_checksum` algorithm, `update_interval` unit, `extra_install_options.type`, Gson types of the version fields
-- [ ] `OTAClientEventCheckpointMutation` doc id (needs the `OSUpdater` persisted-query asset; until then the op is recorded as unknown)
+- [x] Verified against `OSUpdater.apk` / `hzos-framework.jar` from firmware 53145330037100520 (`update_interval` minutes, `creation_time` format, `release_cms_id`, `UpdateInstallOptions.type` string, selector without device type/version) — table in `docs/RESEARCH_OTA.md`
+- [x] `OTAClientEventCheckpoint` mutation (doc id `5188153195714931914814705011`)
+- [x] Registry cross-check against firmware 53145330037100520: all 99 asset-derived doc ids unchanged
+- [~] 9 further persisted operations found in `Store.apk` / `HorizonPlatformProviders.apk` (notification targets, quick promotions, app attestation) are registered by name only (`PendingOperations`); response shapes not yet reversed
+- [ ] Train (`app_update`) releases and accessory (`paired_headset_*`) checks
+- [ ] On-device validation of the OTA flow
 - [ ] AccountManager / OAuth compatibility layer (`auth.meta.com`, `/oauth2/v4/token`, `/device_scoped_user_access_token`)
 
 ## Checkpoint 3 — OTA build pipeline

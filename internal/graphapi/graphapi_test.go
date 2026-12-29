@@ -79,9 +79,9 @@ func TestRegistryIntegrity(t *testing.T) {
 		t.Fatalf("expected 13 AppSafety operations, got %d", len(AppSafetyOperations))
 	}
 	seen := map[string]bool{}
-	all := append(append([]OpMeta{}, BuiltinOperations...), AppSafetyOperations...)
-	if len(all) != 111 {
-		t.Fatalf("expected 111 total operations, got %d", len(all))
+	all := append(append(append([]OpMeta{}, BuiltinOperations...), AppSafetyOperations...), OSUpdaterOperations...)
+	if len(all) != 112 {
+		t.Fatalf("expected 112 total operations, got %d", len(all))
 	}
 	for _, op := range all {
 		if op.Name == "" || op.ClientDocID == "" {
@@ -92,7 +92,18 @@ func TestRegistryIntegrity(t *testing.T) {
 		}
 		seen[op.ClientDocID] = true
 	}
+	for _, op := range PendingOperations {
+		if op.Name == "" || op.ClientDocID == "" || seen[op.ClientDocID] {
+			t.Fatalf("bad pending operation: %+v", op)
+		}
+		seen[op.ClientDocID] = true
+	}
 	s := NewService(nil, nil, nil, nil, nil, "https://api.example.test")
+	for _, op := range PendingOperations {
+		if s.byDocID[op.ClientDocID] != op.Name || s.HasHandler(op.Name) {
+			t.Fatalf("pending operation %q must be registered without a handler", op.Name)
+		}
+	}
 	for _, op := range all {
 		if got := s.byDocID[op.ClientDocID]; got != op.Name {
 			t.Fatalf("byDocID[%s]=%q want %q", op.ClientDocID, got, op.Name)
@@ -107,8 +118,8 @@ func TestRegistryIntegrity(t *testing.T) {
 	if s.HasHandler("MvanSomeMadeUpOperation") {
 		t.Fatal("unexpected handler")
 	}
-	if got := s.Metrics().HandledOps; got < 111 {
-		t.Fatalf("expected at least 111 handled operations, got %d", got)
+	if got := s.Metrics().HandledOps; got < 112 {
+		t.Fatalf("expected at least 112 handled operations, got %d", got)
 	}
 }
 

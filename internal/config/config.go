@@ -45,7 +45,7 @@ func Load() (Config, error) {
 		RegistrationOpen:  env("META_REGISTRATION_OPEN", "true") == "true",
 		RegistrationCode:  os.Getenv("META_REGISTRATION_CODE"),
 		MaxOTAUploadBytes: envInt64("META_MAX_OTA_UPLOAD_BYTES", 16<<30),
-		OTAUpdateInterval: envInt64("META_OTA_UPDATE_INTERVAL", 86400),
+		OTAUpdateInterval: envInt64("META_OTA_UPDATE_INTERVAL_MINUTES", 1440),
 		OTARequireDevice:  env("META_OTA_REQUIRE_DEVICE_TOKEN", "true") == "true",
 	}
 	if c.DatabaseURL == "" {

@@ -149,7 +149,7 @@ type OTARelease struct {
 	PayloadOffset    int64    `json:"payload_offset"`
 	PayloadBytes     int64    `json:"payload_bytes"`
 	PayloadHeaders   []string `json:"payload_headers"`
-	InstallType      *int     `json:"install_type,omitempty"`
+	InstallType      string   `json:"install_type"`
 	FileChecksum     string   `json:"file_checksum"`
 	ReleaseTag       string   `json:"release_tag"`
 	BuildDisplayName string   `json:"build_display_name"`

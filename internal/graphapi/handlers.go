@@ -17,6 +17,8 @@ import (
 
 func (s *Service) registerHandlers() {
 	h := map[string]HandlerFunc{
+		// OSUpdater
+		"OTAClientEventCheckpoint": hOTAClientEventCheckpoint,
 		// Identity / Horizon
 		"UserAccountQuery":                              hUserAccountQuery,
 		"CapabilitiesQuery":                             hCapabilitiesQuery,

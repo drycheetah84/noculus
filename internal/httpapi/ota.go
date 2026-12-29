@@ -47,7 +47,7 @@ func parseBoolLoose(v string) bool {
 
 func (s *Server) handleFirmwareOTAUpdate(w http.ResponseWriter, r *http.Request) {
 	qv := r.URL.Query()
-	interval := s.Cfg.OTAUpdateInterval
+	interval := ota.ClampUpdateInterval(s.Cfg.OTAUpdateInterval)
 
 	channel := "stable"
 	deviceID := ""
@@ -227,15 +227,7 @@ func (s *Server) adminCreateOTARelease(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, err.Error(), "BadRequest", 400)
 		return
 	}
-	var installType *int
-	if v := strings.TrimSpace(form["install_type"]); v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil {
-			writeAPIError(w, http.StatusBadRequest, "install_type must be an integer", "BadRequest", 400)
-			return
-		}
-		installType = &n
-	}
+	installType := strings.TrimSpace(form["install_type"])
 	channel := strings.ToLower(strings.TrimSpace(form["channel"]))
 	if channel == "" {
 		channel = "stable"
