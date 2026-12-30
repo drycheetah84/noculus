@@ -137,6 +137,7 @@ internal/graphapi/        GraphQL for native and React Native apps, text queries
 internal/httpapi/         HTTP server, website, middleware, DeviceAuth endpoints, admin/public APIs, metrics
 docs/PROTOCOL.md          reverse-engineered protocol notes
 docs/ROADMAP.md           what is left
+mobile/                   phone app (Android and iOS)
 tools/firmware/           scripts that extract the React Native documents from the OTA
 ```
 
