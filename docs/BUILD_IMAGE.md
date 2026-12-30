@@ -1,0 +1,43 @@
+# Building and flashing a modified image
+
+`tools/ota/build_image.py` turns the stock full OTA into a modified set of partitions. At the moment it makes only the first test: `product` with one extra line in `/product/etc/build.prop`. **It has been checked offline but not yet flashed to a headset.**
+
+```bash
+python3 tools/ota/build_image.py q3_53145330037100520.zip out
+```
+
+It needs Python 3.8+ and `openssl` (on Windows use WSL). `out/stock` holds the untouched partitions, `out/modified` the changed ones. Both pairs are verified before the script reports success. Don't commit or share them: they contain Meta's software. Keep `out/avb.pem` private.
+
+## Before flashing
+
+- The bootloader must be unlocked, and `critical` alone may not be enough: `fastboot getvar unlocked` should say `yes`.
+- The headset must run exactly the build that the OTA is for (`adb shell getprop ro.build.version.incremental`). `vbmeta_system` describes `system` and `system_ext` too, so with another build it won't boot.
+- No update may be half installed: in fastbootd `fastboot getvar snapshot-update-status` must say `none`.
+- Copy off anything you want to keep, and charge the headset.
+
+## Flash
+
+```bash
+adb reboot fastboot                  # fastbootd, not the bootloader
+fastboot getvar is-userspace         # must say yes
+fastboot getvar snapshot-update-status
+fastboot flash product out/modified/product.img
+fastboot flash vbmeta_system out/modified/vbmeta_system.img
+fastboot reboot
+adb shell grep noculus /product/etc/build.prop
+```
+
+The last command prints `ro.noculus.test=1` if it worked.
+
+## Go back
+
+Start the bootloader, run `fastboot reboot fastboot`, and repeat both flash commands with `out/stock`. Always flash the two files as a pair.
+
+- **Never relock the bootloader while modified files are installed.** The headset may not start again.
+- Stop if a command fails or a check gives another answer. Don't work around it by flashing other partitions.
+
+## How it works
+
+- `product`, `system` and `system_ext` are ext4 with shared blocks, so files can't simply be rewritten. The test replaces a comment with text of the same length and leaves the file system as it is.
+- Their hash trees are described in `vbmeta_system`, which `vbmeta` ties to a Meta key. The script signs a new `vbmeta_system` with its own key; an unlocked bootloader accepts the difference.
+- `fastbootd` is part of the recovery in `boot`, which stays stock, so a broken `product` doesn't take away the way back.

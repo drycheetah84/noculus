@@ -11,7 +11,7 @@ The server answers every call that was found in the system apps of firmware 5314
 - [ ] CI workflow, systemd unit, reverse proxy samples
 
 ## OTA build pipeline
-- [ ] Linux build script: full OTA → `payload_dumper` → ext4 unpack → patch URLs/CA roots → unified signing key re-sign all system apps → rebuild `vbmeta_system` → `ota_from_target_files` package
+- [~] `tools/ota/build_image.py`: makes a verified one-line test image (see `BUILD_IMAGE.md`). Next: flash it, then patch server addresses, trust keys and app signatures
 - [ ] `otacerts.zip` private OTA key support
 - [ ] OTA self-hosting endpoint + client patching validation on sacrificial unit
 
