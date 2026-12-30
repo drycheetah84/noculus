@@ -1,0 +1,44 @@
+name: Deploy
+
+# Needs the repository secret SERVER_PASSWORD; does nothing without it.
+# deploy/mode says what happens: "check" only looks at the server, "deploy" installs.
+on:
+  push:
+    branches: [main, claude/inspiring-keller-mqqhoy]
+    paths: ['cmd/**', 'internal/**', 'go.*', 'Dockerfile', 'docker-compose.yml', 'deploy/**', '.github/workflows/deploy.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy
+
+env:
+  SERVER: 15.204.100.118
+  LOGIN: team
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Deploy over SSH
+        env:
+          SSHPASS: ${{ secrets.SERVER_PASSWORD }}
+        run: |
+          if [ -z "$SSHPASS" ]; then echo '::notice::SERVER_PASSWORD is not set, so nothing was deployed.'; exit; fi
+          # The password is only sent to a server whose key is known.
+          if [ ! -s deploy/known_hosts ]; then
+            echo 'No key of the server in deploy/known_hosts yet. It shows:'
+            ssh-keyscan -t ed25519 "$SERVER"
+            exit 1
+          fi
+          command -v sshpass > /dev/null || { sudo apt-get update -q; sudo apt-get install -qy sshpass; }
+          remote() { sshpass -e ssh -o UserKnownHostsFile=deploy/known_hosts -o StrictHostKeyChecking=yes -o PubkeyAuthentication=no "$LOGIN@$SERVER" "$@"; }
+          mode=$(cat deploy/mode)
+          case "$mode" in check | deploy) ;; *) echo "unknown mode $mode"; exit 1 ;; esac
+          if [ "$mode" = check ]; then remote 'bash -s check' < deploy/remote.sh; exit; fi
+          git archive HEAD cmd internal go.mod go.sum Dockerfile docker-compose.yml deploy |
+            remote 'set -e; mkdir -p ~/noculus/release.new; tar -x -C ~/noculus/release.new; rm -rf ~/noculus/release.old; [ ! -d ~/noculus/release ] || mv ~/noculus/release ~/noculus/release.old; mv ~/noculus/release.new ~/noculus/release; cd ~/noculus/release; bash deploy/remote.sh deploy'
