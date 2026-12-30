@@ -1,6 +1,9 @@
 #!/bin/bash
 # Installs and starts an Android emulator on a GitHub runner.
+[ "${GITHUB_ACTIONS:-}" = true ] || { echo 'this script is only for GitHub runners'; exit 1; }
 sudo chmod 666 /dev/kvm
+# The runner's disk is nearly full of tools that this job doesn't use.
+sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift "$ANDROID_HOME/ndk"
 export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
 export ANDROID_AVD_HOME="$HOME/.android/avd"
 mkdir -p "$ANDROID_AVD_HOME"
