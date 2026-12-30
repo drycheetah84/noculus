@@ -46,7 +46,7 @@ jobs:
       - name: Ask it from outside
         run: |
           for _ in $(seq 20); do
-            curl -sS --max-time 10 https://noculus.fluxless.net/readyz && break
+            curl -fsS --max-time 10 https://noculus.fluxless.net/readyz && break
             sleep 5
           done
           status() { curl -s --max-time 10 -o /dev/null -w '%{http_code}' "$@"; }
