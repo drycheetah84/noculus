@@ -26,6 +26,11 @@ if [ ! -f .env ]; then
   echo 'Made the settings and secrets in ~/noculus/.env'
 fi
 
+# Names that stand in for Meta's inside patched system apps: each has the length
+# of the one it replaces and sorts next to it.
+hosts='graph.oculus.com=gro.fluxless.net,graph.facebook.com=grafb.fluxless.net,meta.graph.meta.com=metagr.fluxless.net,realitylabs-graph.oculus.com=realitylabs-noc.fluxless.net,graph-fallback.oculus.com=graph-fallbk.fluxless.net'
+sed -i '/^META_PATCH_HOSTS=/d' .env
+echo "META_PATCH_HOSTS=$hosts" >> .env
 sed -i '/^META_REGISTRATION_CODE=/d' .env # sign-up is open now
 
 # The first install kept its data in PostgreSQL. Don't leave accounts behind there.
@@ -40,6 +45,8 @@ fi
 [ -f bin/meta-server ] && cp bin/meta-server bin/meta-server.old
 mv "$new/meta-server" bin/meta-server.new
 mv bin/meta-server.new bin/meta-server
+mkdir -p data/downloads
+mv "$new"/downloads/* data/downloads/
 cp "$new"/noculus*.service "$units/"
 systemctl --user daemon-reload
 systemctl --user enable --now noculus.service 2> /dev/null
@@ -90,6 +97,32 @@ ingress:
   - service: http_status:404
 Y
   mv tunnel.yml.new tunnel.yml
+fi
+# One more name for each server of Meta's that patched apps ask for.
+cp tunnel.yml tunnel.yml.old
+{
+  sed -n '/^tunnel:/p; /^credentials-file:/p' tunnel.yml.old
+  echo 'ingress:'
+  echo '  - path: ^/metrics'
+  echo '    service: http_status:404'
+  for h in "$name" $(tr ',' '\n' <<< "$hosts" | cut -d= -f2); do
+    echo "  - hostname: $h"
+    echo "    service: http://127.0.0.1:$port"
+  done
+  echo '  - service: http_status:404'
+} > tunnel.yml
+bin/cloudflared tunnel --config tunnel.yml ingress validate || { mv tunnel.yml.old tunnel.yml; exit 1; }
+if ! cmp -s tunnel.yml tunnel.yml.old; then
+  id=$(sed -n 's/^tunnel: //p' tunnel.yml)
+  for h in $(tr ',' '\n' <<< "$hosts" | cut -d= -f2); do
+    # Refuses a name that points somewhere else already.
+    dns=$(bin/cloudflared tunnel route dns "$id" "$h" 2>&1) || { echo "$dns"; mv tunnel.yml.old tunnel.yml; exit 1; }
+    echo "$dns"
+    if ! grep -qE "(^|[^.a-z0-9-])${h//./\\.}([^.a-z0-9-]|\.?$)" <<< "$dns"; then
+      echo "The name was made in the wrong domain. Remove it in Cloudflare."; mv tunnel.yml.old tunnel.yml; exit 1
+    fi
+  done
+  systemctl --user restart noculus-tunnel.service
 fi
 systemctl --user enable --now noculus-tunnel.service 2> /dev/null
 systemctl --user is-active noculus noculus-tunnel

@@ -424,3 +424,7 @@ footer p{color:var(--soft);line-height:20px;margin-top:12px;max-width:280px}
  footer>div:first-child{grid-column:1/-1}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}
+
+/* system images */
+.guide{max-width:720px}
+.code{margin:0;padding:12px 16px;border-radius:8px;background:var(--well);font:14px/22px ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}

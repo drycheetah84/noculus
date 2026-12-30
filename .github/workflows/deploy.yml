@@ -54,6 +54,12 @@ jobs:
           site=https://noculus.fluxless.net
           check 'home page' 200 "$(status $site/)"
           check 'signing key' 200 "$(status $site/pki/server-signing.pub.pem)"
+          check 'patches' 200 "$(status $site/patches.json)"
+          check 'patcher' 200 "$(status $site/downloads/noculus-patcher-windows.exe)"
+          for h in gro grafb metagr realitylabs-noc graph-fallbk; do
+            for _ in $(seq 24); do [ "$(status https://$h.fluxless.net/readyz)" = 200 ] && break; sleep 5; done
+            check $h 200 "$(status https://$h.fluxless.net/readyz)"
+          done
           check 'metrics' 404 "$(status $site/metrics)"
           check 'admin without a token' 401 "$(status $site/admin/v1/users)"
           check 'account without a name' 400 "$(status -H 'Content-Type: application/json' -d '{}' $site/api/v1/auth/register)"

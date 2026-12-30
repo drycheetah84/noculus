@@ -1,0 +1,56 @@
+package patcher
+
+const flashText = `System images for a Quest 3 on build BUILD
+================================================
+
+NOT TRIED ON A HEADSET YET. The images are checked on the computer only.
+Whoever goes first needs a headset they can afford to lose.
+
+These work only if all of this is true:
+
+  - The bootloader is unlocked:
+      fastboot getvar unlocked                          must say yes
+  - The headset runs exactly this build:
+      adb shell getprop ro.build.version.incremental    must say BUILD
+  - No update is half installed (checked again below).
+  - The battery is above 50 percent and everything you want to keep is copied.
+
+Never relock the bootloader while these images are installed.
+Never flash anything from another build.
+
+1. Go to fastbootd. This is not the bootloader screen.
+
+      adb reboot fastboot
+      fastboot getvar is-userspace                      must say yes
+      fastboot getvar snapshot-update-status            must say none
+
+2. Flash.
+
+      fastboot flash product modified/product.img
+      fastboot flash system_ext modified/system_ext.img
+
+   Unlocked with Quest3Unlocker? Verity is off, so skip the next line and
+   never touch vbmeta_system.
+   Any other headset needs it:
+
+      fastboot flash vbmeta_system modified/vbmeta_system.img
+
+3. Start the headset. The first start takes longer than usual.
+
+      fastboot reboot
+
+4. Apps that were updated since the last reset still have the old address.
+   Go back to the ones in the new images:
+
+      adb shell cmd package uninstall-system-updates
+
+Going back
+----------
+If the headset doesn't start: hold the power and volume-down buttons for the
+bootloader, run "fastboot reboot fastboot", and repeat step 2 with the files
+in "stock" in place of "modified". On a headset that needed vbmeta_system,
+flash that one from "stock" too.
+
+Stop if a command fails or a check says something else. Don't flash other
+partitions to get around it.
+`

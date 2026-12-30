@@ -2,6 +2,7 @@
 import {$, h, api, me, site, go, reload, toast, act, form, day, size, web, label, picture, icon, line, star, stars, empty, field, choice} from './core.js';
 import {peoplePage, personPage, chatsPage, notificationsPage} from './people.js';
 import {photosPage} from './photos.js';
+import {imagesPage} from './images.js';
 import {settingsPage} from './settings.js';
 import {devPage, devAppPage} from './dev.js';
 import {managePage} from './manage.js';
@@ -37,7 +38,7 @@ function drawNav(keep) {
   $('foot').replaceChildren(h('div', h('a.brand', {href: '/'}, 'Noculus'), h('p', 'A private server for Quest headsets. Not run by or connected to Meta.')),
     col('Store', h('a', {href: '/'}, 'Home'), cats().map(c => h('a', {href: tabUrl(c)}, label(c)))),
     col('Your account', me.user ? [h('a', {href: '/library'}, 'Library'), h('a', {href: '/headsets'}, 'Headsets'), h('a', {href: '/settings'}, 'Settings')] : [], h('a', {href: '/device'}, 'Enter a headset code'), me.user ? out() : signInLink()),
-    col('Build', h('a', {href: '/developer'}, 'Developer portal'), me.user?.is_admin ? h('a', {href: '/manage'}, 'Run the server') : []));
+    col('Build', h('a', {href: '/developer'}, 'Developer portal'), h('a', {href: '/images'}, 'System images'), me.user?.is_admin ? h('a', {href: '/manage'}, 'Run the server') : []));
 }
 // What waits for the reader, asked again now and then.
 async function hear() {
@@ -73,6 +74,7 @@ const signIn = () => go('/signin?next=' + encodeURIComponent(location.pathname),
 
 const routes = [
   [/^\/$/, 'Store', store], [/^\/store\/([^/]+)$/, 'App', appPage], [/^\/signin$/, 'Sign in', signInPage],
+  [/^\/images$/, 'System images', imagesPage],
   [/^\/library$/, 'Library', library, true], [/^\/headsets$/, 'Headsets', headsets, true],
   [/^\/people$/, 'People', peoplePage, true], [/^\/people\/([^/]+)$/, 'People', personPage, true],
   [/^\/chats$/, 'Messages', chatsPage, true], [/^\/chats\/([^/]+)$/, 'Messages', chatsPage, true],

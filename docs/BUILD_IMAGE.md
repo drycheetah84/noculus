@@ -1,5 +1,37 @@
 # Building and flashing a modified image
 
+## The patcher
+
+`noculus-patcher` makes images whose system apps use your server. `/images` on the website has it for Windows, Mac and Linux. **The images have been checked on a computer but not yet flashed to a headset.**
+
+```bash
+noculus-patcher 53145330037100520                       # the build that is on the headset
+noculus-patcher --list                                  # builds in the archive
+noculus-patcher --ota q3.zip --server https://my.server # own file, own server
+```
+
+Without a build number it asks the headset over adb, or you. It then
+
+1. reads the update for that build from `files.cocaine.trade` and fetches only `product`, `system_ext` and `vbmeta_system` (about 550 MB instead of 1.3 GB), checked against the update's own hashes;
+2. gets `/patches.json` from the server: which names stand in for Meta's, and the server's public key;
+3. changes the names in apps, native libraries and app bundles, and `FRL_EUREKA_SERVER_KEY`, where they are. No file moves or grows. Dex files sort their strings, so references to strings that change places are renumbered;
+4. renews the checksums and hash trees, signs `vbmeta_system` with a key of its own (`avb.pem`), and verifies the result;
+5. writes `stock`, `modified`, `changes.txt` and `FLASH.txt` with the commands for flashing and for going back.
+
+It never talks to `fastboot`. It can't write other partitions than those three.
+
+What the server needs: a name of the same length for each of Meta's, all leading to the same server, with a certificate from a public authority that Meta's apps pin (Let's Encrypt is one; if Cloudflare picks another, apps refuse the connection). Set them in `META_PATCH_HOSTS`; `deploy/remote.sh` has the ones for `noculus.fluxless.net`. A name should sort close to the one it replaces, because Horizon has more strings than some instructions can count to; the patcher stops if it doesn't fit.
+
+Known limits:
+
+- Changed apps start slower until Android compiles them again, because their precompiled code no longer fits.
+- The bundle in `Integrity` stays as it is: it doesn't fit after compressing. That app's own screens still ask Meta.
+- MQTT and gateway addresses for live updates still point to Meta.
+- Tried with builds 53145330037100520, 53145330044500520 and 52641960034500520. 2024 builds such as 50105190000000510 are refused.
+- Newer versions of system apps in `/data` win over the ones in the image; `FLASH.txt` says how to remove them.
+
+## The first test image
+
 `tools/ota/build_image.py` turns the stock full OTA into a modified set of partitions. At the moment it makes only the first test: `product` with one extra line in `/product/etc/build.prop`. **It has been checked offline but not yet flashed to a headset.**
 
 ```bash
@@ -22,7 +54,7 @@ It needs Python 3.8+ and `openssl` (on Windows use WSL). `out/stock` holds the u
 So for such a headset:
 
 - Make the RAM test from the installed `boot`, not the stock one: `build_ram_boot.py OTA.zip ram installed-boot.img`, and skip `stock-boot.img`. Stock `boot` with the changed `system` is untested.
-- Verity is off, so flash **only `product`**. Leave `vbmeta_system` alone, both ways.
+- Verity is off, so flash **only `product` and `system_ext`** (for the first test image only `product`). Leave `vbmeta_system` alone, both ways.
 - Never flash the stock `vbmeta`, `boot` or `system` on its own: they only fit together.
 - Don't install system updates. They bring stock partitions.
 - `adb` has root without asking. Anyone with a cable has it too.

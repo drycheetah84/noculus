@@ -19,6 +19,8 @@ The server answers every call that was found in the system apps of firmware 5314
 - [ ] Verify the factory key (DRK) of a headset. Until then somebody with an account could register a serial number before its owner does
 
 ## OTA build pipeline
+- [x] `noculus-patcher` (`/images` on the website): build number in, checked images out, with server names and the server key changed (see `BUILD_IMAGE.md`)
+- [ ] Flash them to a headset
 - [~] `tools/ota/build_image.py`: makes a verified one-line test image (see `BUILD_IMAGE.md`); `build_ram_boot.py`: a test image for `fastboot boot`. Next: try the RAM image on a headset, then patch server addresses, trust keys and app signatures
 - [ ] `otacerts.zip` private OTA key support
 - [ ] OTA self-hosting endpoint + client patching validation on sacrificial unit

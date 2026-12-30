@@ -28,11 +28,13 @@ const (
 )
 
 func (s *Server) siteRoutes(mux *http.ServeMux) {
-	for _, p := range []string{"/{$}", "/store/{id}", "/library", "/headsets", "/signin", "/people", "/people/{name}", "/chats", "/chats/{id}", "/photos", "/notifications", "/settings",
+	for _, p := range []string{"/{$}", "/store/{id}", "/library", "/headsets", "/signin", "/people", "/people/{name}", "/chats", "/chats/{id}", "/photos", "/notifications", "/settings", "/images",
 		"/developer", "/developer/{id}", "/developer/{id}/{part}", "/manage", "/manage/{part}"} {
 		mux.HandleFunc("GET "+p, s.handleSitePage)
 	}
 	mux.HandleFunc("GET /site/{file}", s.handleSiteFile)
+	mux.HandleFunc("GET /patches.json", s.handlePatches)
+	mux.HandleFunc("GET /downloads/{file}", s.handleDownload)
 	mux.HandleFunc("GET /images/{sha}", s.handleSiteImage)
 
 	mux.HandleFunc("GET /web/me", s.webMe)
