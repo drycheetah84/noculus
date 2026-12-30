@@ -107,6 +107,9 @@ func (s *Server) requestToken(r *http.Request) string {
 	if token == "" && r.PostForm != nil { // only after the handler parsed the form
 		token = strings.TrimSpace(r.PostForm.Get("access_token"))
 	}
+	if token == "" {
+		token = webToken(r)
+	}
 	return token
 }
 

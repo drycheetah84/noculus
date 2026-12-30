@@ -86,3 +86,25 @@ func (s *Store) MeetLobby(ctx context.Context, p Presence) error {
 		WHERE o.app_id=$2 AND o.lobby_session=$3 AND o.user_id<>$1::uuid AND o.updated_at > now()-interval '5 minutes' ON CONFLICT DO NOTHING`, p.UserID, p.AppID, p.Lobby, EdgeMet)
 	return err
 }
+
+func (s *Store) SetUserAdmin(ctx context.Context, user string, admin bool) error {
+	return s.execOne(ctx, `UPDATE users SET is_admin=$2 WHERE id=$1::uuid`, user, admin)
+}
+
+// AppOwners is the set of users who have an app.
+func (s *Store) AppOwners(ctx context.Context, app string) (map[string]bool, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT user_id::text FROM entitlements WHERE app_id=$1 AND active`, app)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out[id] = true
+	}
+	return out, rows.Err()
+}

@@ -215,7 +215,7 @@ func longTransfer(path string) bool {
 	case "media", "binaries", "assets", "backups", "ota", "report_bug", "video_upload_transfer", "video_upload_submit", "oculus_package_parts":
 		return true
 	}
-	return resumable || strings.HasSuffix(rest, "user_cloud_backup") || path == "/api/v1/me/media" || strings.HasPrefix(path, "/admin/v1/ota/releases") ||
+	return resumable || strings.HasSuffix(rest, "user_cloud_backup") || path == "/api/v1/me/media" || path == "/web/admin/apk" || strings.HasPrefix(path, "/admin/v1/ota/releases") ||
 		(strings.HasPrefix(path, "/admin/v1/apps/") && strings.HasSuffix(path, "/binaries"))
 }
 

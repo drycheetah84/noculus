@@ -48,6 +48,14 @@ go build ./cmd/meta-server
 
 `GET /pki/root.pem` exposes the automatically generated private root CA. The root/intermediate private keys are stored in `META_PKI_DIR` (mode 0600, directory 0700) — keep that directory encrypted and backed up.
 
+## Website
+
+The server's own address (`META_PUBLIC_BASE_URL`) opens the Noculus site: store, library, headsets with remote install, and sign-up. People use the same account as in the headset.
+
+To run it, sign in, open `/manage` and enter `META_ADMIN_TOKEN` once; your account is an administrator from then on. **Manage** adds apps by APK (package, version and version code are read from the file), edits their pages and pictures, publishes them and hands them out. New apps stay hidden until you publish them. Pictures can be PNG or JPEG.
+
+The page and its files are in `internal/httpapi/site/` and are built into the binary; there is no build step. Its session cookie can't be read by scripts and only counts together with a header that other websites can't send. The font is Bricolage Grotesque (SIL Open Font License, see `bricolage-LICENSE.txt`).
+
 ## Admin examples
 
 ```bash
@@ -121,7 +129,7 @@ internal/pki/             private root/intermediate CA, device cert issuance, CR
 internal/blob/            content-addressed blob store
 internal/ota/             OSUpdater release-check protocol: fields parser, OTA package inspection, release selection
 internal/graphapi/        GraphQL for native and React Native apps, text queries, Platform SDK
-internal/httpapi/         HTTP server, middleware, DeviceAuth endpoints, admin/public APIs, metrics
+internal/httpapi/         HTTP server, website, middleware, DeviceAuth endpoints, admin/public APIs, metrics
 docs/PROTOCOL.md          reverse-engineered protocol notes
 docs/ROADMAP.md           what is left
 tools/firmware/           scripts that extract the React Native documents from the OTA

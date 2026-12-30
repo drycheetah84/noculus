@@ -121,6 +121,9 @@ func (s *Server) routes() {
 	mux.HandleFunc("GET /pki/crl", s.handleCRL)
 	mux.HandleFunc("GET /.well-known/meta-private/root.pem", s.handleRootPEM)
 
+	// Website
+	s.siteRoutes(mux)
+
 	// Admin API
 	s.adminRoutes(mux)
 	s.adminSDKRoutes(mux)

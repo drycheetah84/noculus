@@ -1,0 +1,430 @@
+package httpapi
+
+import (
+	"context"
+	"embed"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"path"
+	"strconv"
+	"strings"
+
+	"github.com/quest-private/meta-backend/internal/store"
+)
+
+// The website: store, library, headsets and, for administrators, the
+// catalogue. One page that talks to /web/. The browser holds its session in a
+// cookie that scripts can't read; it only counts together with the header
+// webHeader, which other websites can't send.
+
+//go:embed site
+var siteFiles embed.FS
+
+const (
+	webCookie = "noculus"
+	webHeader = "X-Noculus"
+	webKind   = "web" // sessions of the website; only these can administer it
+)
+
+func (s *Server) siteRoutes(mux *http.ServeMux) {
+	for _, p := range []string{"/{$}", "/store/{id}", "/library", "/headsets", "/signin", "/manage", "/manage/{id}"} {
+		mux.HandleFunc("GET "+p, s.handleSitePage)
+	}
+	mux.HandleFunc("GET /site/{file}", s.handleSiteFile)
+	mux.HandleFunc("GET /images/{sha}", s.handleSiteImage)
+
+	mux.HandleFunc("GET /web/me", s.webMe)
+	mux.HandleFunc("POST /web/session", s.webSignIn)
+	mux.HandleFunc("DELETE /web/session", s.webSignOut)
+	mux.HandleFunc("POST /web/account", s.webRegister)
+	mux.HandleFunc("GET /web/apps", s.webApps)
+	mux.HandleFunc("GET /web/apps/{id}", s.webApp)
+	mux.HandleFunc("POST /web/apps/{id}/claim", s.webClaim)
+	mux.HandleFunc("GET /web/library", s.webLibrary)
+	mux.HandleFunc("GET /web/headsets", s.webHeadsets)
+	s.siteAdminRoutes(mux)
+}
+
+func (s *Server) secureSite(r *http.Request) bool {
+	return r.TLS != nil || strings.HasPrefix(s.Cfg.PublicBaseURL, "https://")
+}
+
+func (s *Server) handleSitePage(w http.ResponseWriter, r *http.Request) {
+	b, err := siteFiles.ReadFile("site/index.html")
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	pictures := "'self' https:"
+	if !s.secureSite(r) {
+		pictures += " http:"
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; img-src "+pictures+
+		"; media-src "+pictures+"; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+	_, _ = w.Write(b)
+}
+
+func (s *Server) handleSiteFile(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("file")
+	typ := map[string]string{".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".woff2": "font/woff2", ".svg": "image/svg+xml", ".txt": "text/plain; charset=utf-8"}[path.Ext(name)]
+	b, err := siteFiles.ReadFile("site/" + name)
+	if err != nil || typ == "" {
+		writeAPIError(w, http.StatusNotFound, "not found", "NotFound", 404)
+		return
+	}
+	tag := `"` + hexHash(string(b))[:24] + `"`
+	w.Header().Set("Content-Type", typ)
+	w.Header().Set("Cache-Control", "no-cache") // asked again each time, sent again only when changed
+	w.Header().Set("ETag", tag)
+	if r.Header.Get("If-None-Match") == tag {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	_, _ = w.Write(b)
+}
+
+// ---------- session ----------
+
+// webToken is the session of the website, "" for requests that another site
+// may have caused.
+func webToken(r *http.Request) string {
+	if r.Header.Get(webHeader) == "" {
+		return ""
+	}
+	c, err := r.Cookie(webCookie)
+	if err != nil {
+		return ""
+	}
+	return c.Value
+}
+
+func (s *Server) setWebCookie(w http.ResponseWriter, r *http.Request, token string, age int) {
+	http.SetCookie(w, &http.Cookie{Name: webCookie, Value: token, Path: "/", MaxAge: age, HttpOnly: true, Secure: s.secureSite(r), SameSite: http.SameSiteLaxMode})
+}
+
+// webUser is the person signed in to the website, or nil.
+func (s *Server) webUser(r *http.Request) *store.User {
+	t := webToken(r)
+	if t == "" {
+		return nil
+	}
+	p, err := s.Auth.Resolve(r.Context(), t)
+	if err != nil || p.Kind != webKind {
+		return nil
+	}
+	return p.User
+}
+
+// webAuth refuses requests without a signed-in person.
+func (s *Server) webAuth(w http.ResponseWriter, r *http.Request) *store.User {
+	u := s.webUser(r)
+	if u == nil {
+		writeAPIError(w, http.StatusUnauthorized, "Sign in first.", "Unauthorized", 401)
+	}
+	return u
+}
+
+func (s *Server) webMe(w http.ResponseWriter, r *http.Request) {
+	reg := "closed"
+	if s.Cfg.RegistrationOpen {
+		reg = "open"
+		if s.Cfg.RegistrationCode != "" {
+			reg = "invite"
+		}
+	}
+	out := map[string]any{"registration": reg, "user": nil}
+	if u := s.webUser(r); u != nil {
+		out["user"] = publicUser(*u)
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// startWeb signs the browser in.
+func (s *Server) startWeb(w http.ResponseWriter, r *http.Request, u store.User) {
+	token, err := s.Auth.IssueUserToken(r.Context(), u.ID, "", webKind, s.Cfg.SessionTTL)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	s.setWebCookie(w, r, token, int(s.Cfg.SessionTTL.Seconds()))
+	writeJSON(w, http.StatusOK, map[string]any{"user": publicUser(u)})
+}
+
+// fromSite refuses sign-ins that another website submits.
+func fromSite(w http.ResponseWriter, r *http.Request) bool {
+	if r.Header.Get(webHeader) != "" {
+		return true
+	}
+	writeAPIError(w, http.StatusForbidden, "use the website for this", "Forbidden", 403)
+	return false
+}
+
+func (s *Server) webSignIn(w http.ResponseWriter, r *http.Request) {
+	var req struct{ Login, Password string }
+	if !fromSite(w, r) {
+		return
+	}
+	if err := decodeJSONBody(r, &req, 1<<16); err != nil {
+		writeAPIError(w, http.StatusBadRequest, err.Error(), "BadRequest", 400)
+		return
+	}
+	u, token, ok := s.login(w, r, req.Login, req.Password)
+	if !ok {
+		return
+	}
+	_ = s.Auth.Logout(r.Context(), token) // replaced by the website's own session
+	s.startWeb(w, r, u)
+}
+
+func (s *Server) webRegister(w http.ResponseWriter, r *http.Request) {
+	var req deviceApproval
+	if !fromSite(w, r) {
+		return
+	}
+	if err := decodeJSONBody(r, &req, 1<<16); err != nil {
+		writeAPIError(w, http.StatusBadRequest, err.Error(), "BadRequest", 400)
+		return
+	}
+	if !s.codes.Allow("devicecodeguess|" + clientIP(r)) {
+		writeAPIError(w, http.StatusTooManyRequests, "Too many wrong codes. Try again later.", "TooManyRequests", 429)
+		return
+	}
+	if u, err := s.registerForDevice(w, r, req); err == nil {
+		s.startWeb(w, r, u)
+	}
+}
+
+func (s *Server) webSignOut(w http.ResponseWriter, r *http.Request) {
+	if t := webToken(r); t != "" {
+		_ = s.Auth.Logout(r.Context(), t)
+		s.setWebCookie(w, r, "", -1)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"success": true})
+}
+
+// ---------- store ----------
+
+type ownedApps map[string]bool
+
+func (s *Server) owned(r *http.Request, u *store.User) (ownedApps, error) {
+	out := ownedApps{}
+	if u == nil {
+		return out, nil
+	}
+	es, err := s.Store.ListEntitlements(r.Context(), u.ID)
+	for _, e := range es {
+		out[e.AppID] = true
+	}
+	return out, err
+}
+
+func appMeta(a store.App) map[string]any {
+	m := map[string]any{}
+	_ = json.Unmarshal(a.Metadata, &m)
+	return m
+}
+
+// webCard is an app as the lists show it. "state" is what the viewer can do:
+// owned, get, soon or ask (the administrator hands it out).
+func webCard(a store.App, owned bool) map[string]any {
+	m, state := appMeta(a), "ask"
+	switch {
+	case owned:
+		state = "owned"
+	case m["coming_soon"] == true:
+		state = "soon"
+	case m["free"] == true:
+		state = "get"
+	}
+	short := asStringAny(m["short_description"])
+	if short == "" {
+		short, _, _ = strings.Cut(a.Description, "\n")
+	}
+	return map[string]any{"id": a.ID, "name": a.DisplayName, "developer": a.DeveloperName, "category": a.Category, "short": clip(short, 200), "icon": a.IconURL, "hero": a.HeroURL,
+		"version": a.Version, "state": state, "early_access": m["early_access"] == true, "added": a.CreatedAt, "installable": a.LatestBinaryID != ""}
+}
+
+func (s *Server) webApps(w http.ResponseWriter, r *http.Request) {
+	apps, err := s.Store.ListApps(r.Context(), true)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	own, err := s.owned(r, s.webUser(r))
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	out := []map[string]any{}
+	for _, a := range apps {
+		if appMeta(a)["system_update"] == true {
+			continue // parts of the system, not something to browse
+		}
+		out = append(out, webCard(a, own[a.ID]))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"apps": out})
+}
+
+func (s *Server) webApp(w http.ResponseWriter, r *http.Request) {
+	ctx, u := r.Context(), s.webUser(r)
+	a, err := s.Store.AppByID(ctx, r.PathValue("id"))
+	own := false
+	if err == nil && u != nil {
+		own, err = s.Store.UserHasEntitlement(ctx, u.ID, a.ID)
+	}
+	if err == nil && !a.Published && !own {
+		err = store.ErrNotFound
+	}
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	m, out := appMeta(a), webCard(a, own)
+	out["description"], out["package"], out["updated"] = a.Description, a.PackageName, a.UpdatedAt
+	for _, k := range []string{"screenshots", "trailer_url", "website_url", "support_url", "privacy_policy_url", "terms_url"} {
+		out[k] = m[k]
+	}
+	if b, err := s.Store.LatestBinary(ctx, a.ID); err == nil {
+		out["size"], out["updated"] = b.Size, b.CreatedAt
+		if own {
+			out["download"] = "/binaries/download/" + b.ID
+		}
+	} else if !errors.Is(err, store.ErrNotFound) {
+		s.fail(w, r, err)
+		return
+	}
+	rs, err := s.Store.Records(ctx, "app_review", "", a.ID, 200)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	reviews, sum, names := []map[string]any{}, 0, map[string]string{}
+	for _, v := range rs {
+		score := reviewScore(v.Data["score"])
+		sum += score
+		title, text := asStringAny(v.Data["title"]), asStringAny(v.Data["description"])
+		if title == "" && text == "" || len(reviews) >= 30 {
+			continue
+		}
+		if _, ok := names[v.UserID]; !ok {
+			names[v.UserID] = s.userName(ctx, v.UserID)
+		}
+		reviews = append(reviews, map[string]any{"score": score, "title": title, "text": text, "by": names[v.UserID], "date": v.UpdatedAt})
+	}
+	out["reviews"], out["ratings"] = reviews, len(rs)
+	if len(rs) > 0 {
+		out["rating"] = float64(sum) / float64(len(rs))
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func reviewScore(v any) int {
+	switch n := v.(type) {
+	case float64:
+		return int(n)
+	case string:
+		i, _ := strconv.Atoi(n)
+		return i
+	}
+	return 0
+}
+
+func (s *Server) userName(ctx context.Context, id string) string {
+	u, err := s.Store.UserByID(ctx, id)
+	if err != nil {
+		return "Former member"
+	}
+	if u.DisplayName != "" {
+		return u.DisplayName
+	}
+	return u.Username
+}
+
+// webClaim adds a free app to the library, with the rules of the headset's
+// Store (graphapi acquire).
+func (s *Server) webClaim(w http.ResponseWriter, r *http.Request) {
+	u := s.webAuth(w, r)
+	if u == nil {
+		return
+	}
+	ctx := r.Context()
+	a, err := s.Store.AppByID(ctx, r.PathValue("id"))
+	own := false
+	if err == nil {
+		own, err = s.Store.UserHasEntitlement(ctx, u.ID, a.ID)
+	}
+	if err == nil && !own {
+		switch {
+		case !a.Published:
+			err = store.ErrNotFound
+		case webCard(a, false)["state"] != "get":
+			writeAPIError(w, http.StatusForbidden, "This app isn't free to take. Ask your admin for it.", "Forbidden", 403)
+			return
+		default:
+			err = s.Store.GrantEntitlement(ctx, u.ID, a.ID, "store_free")
+		}
+	}
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"success": true})
+}
+
+func (s *Server) webLibrary(w http.ResponseWriter, r *http.Request) {
+	u := s.webAuth(w, r)
+	if u == nil {
+		return
+	}
+	es, err := s.Store.ListEntitlements(r.Context(), u.ID)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	out := []map[string]any{}
+	for _, e := range es {
+		if appMeta(e.App)["system_update"] != true {
+			out = append(out, webCard(e.App, true))
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"apps": out})
+}
+
+// webHeadsets lists the user's headsets and what was sent to them lately.
+func (s *Server) webHeadsets(w http.ResponseWriter, r *http.Request) {
+	u := s.webAuth(w, r)
+	if u == nil {
+		return
+	}
+	ctx := r.Context()
+	ds, err := s.Store.UserDevices(ctx, u.ID)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	out := []map[string]any{}
+	for _, d := range ds {
+		rs, err := s.Store.Records(ctx, "remote_op", u.ID, d.ID, 10)
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		ops := []map[string]any{}
+		for _, o := range rs {
+			name := "an app"
+			if a, err := s.Store.AppByID(ctx, asStringAny(o.Data["app_id"])); err == nil {
+				name = a.DisplayName
+			}
+			ops = append(ops, map[string]any{"app": name, "operation": o.Data["operation_type"], "status": o.Status, "at": o.CreatedAt})
+		}
+		tail := d.Serial
+		if len(tail) > 4 {
+			tail = tail[len(tail)-4:]
+		}
+		out = append(out, map[string]any{"id": d.ID, "model": d.Model, "serial_end": tail, "last_seen": d.LastSeenAt, "operations": ops})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"headsets": out})
+}
