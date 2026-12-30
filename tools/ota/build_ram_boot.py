@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
 """Build a boot image for `fastboot boot`, which runs from RAM without flashing.
 
-Usage: python3 build_ram_boot.py OTA.zip OUTDIR
+Usage: python3 build_ram_boot.py OTA.zip OUTDIR [INSTALLED_BOOT.img]
 
 OUTDIR gets
   stock-boot.img  untouched, as Meta shipped it
   ram-boot.img    the same with one more property, ro.boot.noculus=ram
 
+A headset unlocked with Quest3Unlocker has its own boot image, which fits its
+changed /system. Give that one as INSTALLED_BOOT.img; ram-boot.img is then made
+from it, and stock-boot.img is not for that headset.
+
 Android's init reads /system/etc/ramdisk/build.prop from the ramdisk. A copy
 with the extra line goes in a second small archive behind the stock ramdisk,
-where it replaces the first one. The stock kernel and ramdisk stay as they are.
+where it replaces the first one. The kernel and the first ramdisk stay as they are.
 Never flash ram-boot.img: `boot` also holds the recovery.
 
 Needs Python 3.8+.
@@ -124,21 +128,28 @@ def patch(b):
 
 
 def main():
-    if len(sys.argv) != 3:
+    if len(sys.argv) not in (3, 4):
         sys.exit(__doc__)
-    ota, out = sys.argv[1:]
+    ota, out = sys.argv[1:3]
     os.makedirs(out, exist_ok=True)
     with zipfile.ZipFile(ota) as z:
         info = dict(l.split("=", 1) for l in z.read("META-INF/com/android/metadata").decode().split("\n") if "=" in l)
         bi.need(info.get("pre-device") == "eureka", "this OTA is not for the Quest 3")
         with z.open("payload.bin") as f:
             bi.extract(f, ["boot"], out)
-    stock = os.path.join(out, "stock-boot.img")
-    os.replace(os.path.join(out, "boot.img"), stock)
-    with open(stock, "rb") as f:
-        b = patch(f.read())
+    base = os.path.join(out, "stock-boot.img")
+    os.replace(os.path.join(out, "boot.img"), base)
+    with open(base, "rb") as f:
+        b = f.read()
+    if len(sys.argv) == 4:
+        with open(sys.argv[3], "rb") as f:
+            own = f.read()
+        k = struct.unpack("<I", b[8:12])[0]
+        bi.need(len(own) == len(b) and own[8:12] == b[8:12] and own[4096:4096 + k] == b[4096:4096 + k],
+                "the installed boot image has another kernel than this OTA")
+        b = own
     with open(os.path.join(out, "ram-boot.img"), "wb") as f:
-        f.write(b)
+        f.write(patch(b))
     print("done. Made for build", info["post-build-incremental"])
 
 

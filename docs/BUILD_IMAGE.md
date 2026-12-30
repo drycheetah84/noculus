@@ -8,6 +8,29 @@ python3 tools/ota/build_image.py q3_53145330037100520.zip out
 
 It needs Python 3.8+ and `openssl` (on Windows use WSL). `out/stock` holds the untouched partitions, `out/modified` the changed ones. Both pairs are verified before the script reports success. Don't commit or share them: they contain Meta's software. Keep `out/avb.pem` private.
 
+## Headsets unlocked with Quest3Unlocker
+
+[Quest3Unlocker](https://github.com/GoshaByte/Quest3Unlocker) 1.0.2 does more than unlock. Read from its code and compared with this OTA, for build 53145330037100520:
+
+| Partition (active slot) | After the tool |
+| --- | --- |
+| `vbmeta` | Meta's, flashed with verity and verification switched off |
+| `vbmeta_system` | Meta's, unchanged |
+| `boot` | stock kernel; `enforcing=0` on the command line; `ro.secure=0`, `ro.adb.secure=0`, `ro.debuggable=1`; one byte of the recovery's `init` |
+| `system` | the same four properties, and `/system/bin/init` changed so that it can open the encrypted storage |
+
+So for such a headset:
+
+- Make the RAM test from the installed `boot`, not the stock one: `build_ram_boot.py OTA.zip ram installed-boot.img`, and skip `stock-boot.img`. Stock `boot` with the changed `system` is untested.
+- Verity is off, so flash **only `product`**. Leave `vbmeta_system` alone, both ways.
+- Never flash the stock `vbmeta`, `boot` or `system` on its own: they only fit together.
+- Don't install system updates. They bring stock partitions.
+- `adb` has root without asking. Anyone with a cable has it too.
+
+Check first that the tool finished: `ro.debuggable` is 1, `getenforce` says `Permissive`, and the SHA-256 of `boot` is `70e5658327dfe65153e13fe99338d73fc1c582f27e4acfbf988b65b60b126538`.
+
+The rest of this page is for a headset with stock partitions.
+
 ## Test from RAM first
 
 `fastboot boot` starts a boot image from RAM without flashing a partition. The command is in this build's bootloader; **whether it works on a headset has not been tried yet.**
