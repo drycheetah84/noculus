@@ -81,8 +81,10 @@ jobs:
         with:
           path: noculus.apk
           key: ${{ steps.apk.outputs.cache-primary-key }}
-      - name: Start it in an emulator
-        run: bash mobile/test/start-emulator.sh && bash mobile/test/emulator.sh noculus.apk
+      - name: Start an emulator
+        run: bash mobile/test/start-emulator.sh
+      - name: Try the app in it
+        run: bash mobile/test/emulator.sh noculus.apk
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: android-screens, path: screens, if-no-files-found: ignore }
