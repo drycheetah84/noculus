@@ -6,6 +6,9 @@ app=net.noculus.phone
 mkdir -p screens
 adb install -r "$1" || exit 1
 adb logcat -c
+# A slow emulator says that System UI isn't responding, on top of the app.
+adb shell settings put global hide_error_dialogs 1
+adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS > /dev/null
 adb shell am start -W -n $app/.MainActivity || exit 1
 
 dump() { adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1; adb exec-out cat /sdcard/ui.xml; }
