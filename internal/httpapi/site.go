@@ -135,9 +135,6 @@ func (s *Server) webMe(w http.ResponseWriter, r *http.Request) {
 	reg := "closed"
 	if s.Cfg.RegistrationOpen {
 		reg = "open"
-		if s.Cfg.RegistrationCode != "" {
-			reg = "invite"
-		}
 	}
 	out := map[string]any{"registration": reg, "user": nil}
 	if u := s.webUser(r); u != nil {
@@ -190,10 +187,6 @@ func (s *Server) webRegister(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := decodeJSONBody(r, &req, 1<<16); err != nil {
 		writeAPIError(w, http.StatusBadRequest, err.Error(), "BadRequest", 400)
-		return
-	}
-	if !s.codes.Allow("devicecodeguess|" + clientIP(r)) {
-		writeAPIError(w, http.StatusTooManyRequests, "Too many wrong codes. Try again later.", "TooManyRequests", 429)
 		return
 	}
 	if u, err := s.registerForDevice(w, r, req); err == nil {

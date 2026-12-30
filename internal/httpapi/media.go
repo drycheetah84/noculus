@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"syscall"
 
 	"github.com/quest-private/meta-backend/internal/auth"
 	"github.com/quest-private/meta-backend/internal/store"
@@ -30,7 +31,25 @@ const (
 	thumbSize = 240
 )
 
-var errQuota = errors.New("storage quota exceeded")
+var (
+	errQuota = errors.New("storage quota exceeded")
+	errFull  = errors.New("The server is out of space.")
+)
+
+const keepFree = 5 << 30 // bytes of the disk that uploads leave free
+
+// checkDisk refuses an upload that would fill the disk, which the server
+// shares with its database.
+func (s *Server) checkDisk(n int64) error {
+	var fs syscall.Statfs_t
+	if s.Cfg.DataDir == "" || syscall.Statfs(s.Cfg.DataDir, &fs) != nil {
+		return nil
+	}
+	if int64(fs.Bavail)*int64(fs.Bsize)-max(n, 0) < keepFree {
+		return errFull
+	}
+	return nil
+}
 
 func clip(s string, n int) string {
 	if r := []rune(s); len(r) > n {
@@ -57,7 +76,7 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 		writeAPIError(w, http.StatusNotFound, "not found", "NotFound", 404)
 	case errors.Is(err, store.ErrConflict):
 		writeAPIError(w, http.StatusConflict, "conflict", "Conflict", 409)
-	case errors.Is(err, errQuota):
+	case errors.Is(err, errQuota), errors.Is(err, errFull):
 		writeAPIError(w, http.StatusInsufficientStorage, err.Error(), "QuotaExceeded", 507)
 	case errors.As(err, &tooBig):
 		writeAPIError(w, http.StatusRequestEntityTooLarge, "upload is too large", "BadRequest", 413)
@@ -72,6 +91,9 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 // checkQuota refuses an upload of n bytes (0 if unknown) that would exceed
 // what one account may store.
 func (s *Server) checkQuota(ctx context.Context, user string, n int64) error {
+	if err := s.checkDisk(n); err != nil {
+		return err
+	}
 	if s.Cfg.UserQuotaBytes <= 0 {
 		return nil
 	}

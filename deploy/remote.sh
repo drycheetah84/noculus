@@ -22,10 +22,11 @@ if [ ! -f .env ]; then
     echo "META_PKI_DIR=$base/pki"
     echo 'META_CLIENT_IP_HEADER=CF-Connecting-IP'
     echo "META_ADMIN_TOKEN=$(openssl rand -hex 32)"
-    echo "META_REGISTRATION_CODE=$(openssl rand -hex 6)"
   } > .env
   echo 'Made the settings and secrets in ~/noculus/.env'
 fi
+
+sed -i '/^META_REGISTRATION_CODE=/d' .env # sign-up is open now
 
 # The first install kept its data in PostgreSQL. Don't leave accounts behind there.
 if [ -d db ]; then
@@ -64,6 +65,7 @@ if [ -d db ]; then
   echo 'PostgreSQL is off. Its files are in ~/noculus/old-postgresql.'
 fi
 ls -l data/*.db
+df -h data | tail -1
 
 if [ ! -f tunnel.yml ]; then
   cp "$HOME/fluxless-site/bin/cloudflared" bin/cloudflared

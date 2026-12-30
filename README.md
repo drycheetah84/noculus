@@ -41,7 +41,7 @@ curl http://localhost:8080/healthz
 
 ### On a server without Docker
 
-`.github/workflows/deploy.yml` installs the server at `https://noculus.fluxless.net` on every push that changes it. `deploy/remote.sh` puts everything in `~/noculus` and runs it as two user services: `noculus` and `noculus-tunnel` (a Cloudflare tunnel of its own). If a new version does not start, the old one comes back. The admin token and the invite code are in `~/noculus/.env` on the server. All data is in `~/noculus/data`: the database is the file `noculus.db`, uploads are in `blobstore`. `~/noculus/pki` holds the keys that sign every headset's certificate: **keep a copy of it**, there is no way to make them again.
+`.github/workflows/deploy.yml` installs the server at `https://noculus.fluxless.net` on every push that changes it. `deploy/remote.sh` puts everything in `~/noculus` and runs it as two user services: `noculus` and `noculus-tunnel` (a Cloudflare tunnel of its own). If a new version does not start, the old one comes back. Everybody can sign up; `META_REGISTRATION_OPEN=false` turns that off. The admin token is in `~/noculus/.env` on the server. All data is in `~/noculus/data`: the database is the file `noculus.db`, uploads are in `blobstore`. `~/noculus/pki` holds the keys that sign every headset's certificate: **keep a copy of it**, there is no way to make them again.
 
 
 Build/run directly (Go 1.27+):

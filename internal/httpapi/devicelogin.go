@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"crypto/rand"
-	"crypto/subtle"
 	_ "embed"
 	"encoding/json"
 	"errors"
@@ -217,9 +216,6 @@ func (s *Server) handleDevicePage(w http.ResponseWriter, r *http.Request) {
 	reg := "closed"
 	if s.Cfg.RegistrationOpen {
 		reg = "open"
-		if s.Cfg.RegistrationCode != "" {
-			reg = "invite"
-		}
 	}
 	_, _ = w.Write([]byte(strings.NewReplacer("{{NONCE}}", nonce, "{{REGISTRATION}}", reg).Replace(devicePage)))
 }
@@ -234,7 +230,6 @@ type deviceApproval struct {
 	Email    string `json:"email"`
 	Username string `json:"username"`
 	Name     string `json:"display_name"`
-	Invite   string `json:"invite_code"`
 }
 
 func (s *Server) handleDeviceApprove(w http.ResponseWriter, r *http.Request) {
@@ -289,13 +284,7 @@ func (s *Server) handleDeviceApprove(w http.ResponseWriter, r *http.Request) {
 var errAnswered = errors.New("request already answered")
 
 func (s *Server) registerForDevice(w http.ResponseWriter, r *http.Request, req deviceApproval) (store.User, error) {
-	switch {
-	case !s.Cfg.RegistrationOpen:
-		writeAPIError(w, http.StatusForbidden, "New accounts are created by the administrator of this server.", "Forbidden", 403)
-		return store.User{}, errAnswered
-	case s.Cfg.RegistrationCode != "" && subtle.ConstantTimeCompare([]byte(req.Invite), []byte(s.Cfg.RegistrationCode)) != 1:
-		s.codes.Fail("devicecodeguess|" + clientIP(r))
-		writeAPIError(w, http.StatusForbidden, "The invite code is wrong.", "Forbidden", 403)
+	if !s.mayRegister(w, r) {
 		return store.User{}, errAnswered
 	}
 	u, token, err := s.Auth.Register(r.Context(), req.Email, req.Username, req.Name, req.Password)
@@ -308,7 +297,7 @@ func (s *Server) registerForDevice(w http.ResponseWriter, r *http.Request, req d
 		return u, errAnswered
 	}
 	_ = s.Auth.Logout(r.Context(), token)
-	s.Store.Audit(r.Context(), u.ID, "user.register", u.ID, nil)
+	s.registered(r, u)
 	return u, nil
 }
 

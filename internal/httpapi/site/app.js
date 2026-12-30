@@ -229,8 +229,8 @@ function signInPage() {
     let f;
     if (making) {
       const [l1, email] = field('E-mail', {type: 'email', autocomplete: 'email'}), [l2, username] = field('Username', {autocomplete: 'username', autocapitalize: 'none'});
-      const [l3, name] = field('Name others see', {autocomplete: 'nickname'}), [l4, invite] = field('Invite code', {autocomplete: 'off'}), asks = me.registration === 'invite';
-      f = form(async () => done(await api('POST', '/web/account', {email: email.value, username: username.value, display_name: name.value, password: pw.value, invite_code: asks ? invite.value : ''})), 'Create account', l1, l2, l3, pwLabel, asks && l4);
+      const [l3, name] = field('Name others see', {autocomplete: 'nickname'});
+      f = form(async () => done(await api('POST', '/web/account', {email: email.value, username: username.value, display_name: name.value, password: pw.value})), 'Create account', l1, l2, l3, pwLabel);
     } else {
       const [l1, login] = field('E-mail or username', {autocomplete: 'username', autocapitalize: 'none'});
       f = form(async () => done(await api('POST', '/web/session', {login: login.value, password: pw.value})), 'Sign in', l1, pwLabel);

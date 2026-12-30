@@ -28,7 +28,6 @@
   <label for="email">E-mail <input id="email" type="email" autocomplete="email"></label>
   <label for="username">Username <input id="username" autocomplete="username"></label>
   <label for="name">Name others see <input id="name" autocomplete="nickname"></label>
-  <div id="inv" hidden><label for="invite">Invite code <input id="invite" autocomplete="off"></label></div>
  </div>
  <label for="pw">Password <input id="pw" type="password" autocomplete="current-password"></label>
  <button id="go" class="btn">Sign in the headset</button>
@@ -44,11 +43,11 @@ const send=async b=>{const r=await fetch('/device',{method:'POST',headers:{'Cont
  const j=await r.json().catch(()=>({}));if(!r.ok)throw Error(j.error?j.error.message:'The server answered '+r.status);return j};
 const busy=async(f,go)=>{const b=f.querySelector('button');b.disabled=true;say('');try{await go()}catch(e){say(e.message,true)}b.disabled=false};
 $('step1').onsubmit=e=>{e.preventDefault();busy(e.target,async()=>{const j=await send({action:'look'});
- $('dev').textContent=j.device;$('shown').textContent=$('code').value.toUpperCase();$('step1').hidden=true;$('step2').hidden=false;$('swap').hidden=reg==='closed';$('inv').hidden=reg!=='invite';$('login').focus()})};
+ $('dev').textContent=j.device;$('shown').textContent=$('code').value.toUpperCase();$('step1').hidden=true;$('step2').hidden=false;$('swap').hidden=reg==='closed';$('login').focus()})};
 $('swap').onclick=()=>{making=!making;$('old').hidden=making;$('new').hidden=!making;$('pw').autocomplete=making?'new-password':'current-password';
  $('swap').textContent=making?'I already have an account':'Create a new account';$('go').textContent=making?'Create account and sign in':'Sign in the headset'};
 $('step2').onsubmit=e=>{e.preventDefault();busy(e.target,async()=>{
- await send(making?{action:'approve',register:true,email:$('email').value,username:$('username').value,display_name:$('name').value,invite_code:$('invite').value,password:$('pw').value}
+ await send(making?{action:'approve',register:true,email:$('email').value,username:$('username').value,display_name:$('name').value,password:$('pw').value}
   :{action:'approve',login:$('login').value,password:$('pw').value});
  $('step2').hidden=true;say('Done. Your headset continues in a few seconds.')})};
 const q=new URLSearchParams(location.search).get('user_code');if(q){$('code').value=q}

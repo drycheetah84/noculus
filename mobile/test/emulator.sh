@@ -28,7 +28,7 @@ tap() {
 see 'Email or username'
 adb exec-out screencap -p > screens/sign-in.png
 tap 'Create an account'
-see 'Invite code'
+see 'I already have an account'
 adb exec-out screencap -p > screens/register.png
 adb logcat -d | grep -E 'FATAL EXCEPTION' && fail 'a running app'
 echo 'the app runs'

@@ -13,7 +13,7 @@ export interface Session {
 
 export function SignIn({ address, onDone }: { address: string; onDone: (s: Session) => void }) {
   const [fresh, setFresh] = useState(false);
-  const [f, setF] = useState({ server: address, login: '', email: '', password: '', invite: '' });
+  const [f, setF] = useState({ server: address, login: '', email: '', password: '' });
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState('');
   const set = (k: keyof typeof f) => (v: string) => setF((o) => ({ ...o, [k]: v }));
@@ -24,7 +24,7 @@ export function SignIn({ address, onDone }: { address: string; onDone: (s: Sessi
     try {
       const at = serverAddress(f.server);
       const { server, user } = fresh
-        ? await Server.register(at, { email: f.email, username: f.login, password: f.password, invite_code: f.invite.trim() || undefined })
+        ? await Server.register(at, { email: f.email, username: f.login, password: f.password })
         : await Server.signIn(at, f.login, f.password);
       onDone({ address: at, token: server.token, user, secret: await server.headsetSecret() });
     } catch (e) {
@@ -53,7 +53,6 @@ export function SignIn({ address, onDone }: { address: string; onDone: (s: Sessi
           autoComplete={fresh ? 'new-password' : 'current-password'}
           onSubmitEditing={() => !fresh && ready && !busy && void submit()}
         />
-        {fresh && <Field label="Invite code" value={f.invite} onChangeText={set('invite')} hint="Leave it empty if you weren’t given one." />}
       </View>
       <Problem>{problem}</Problem>
       <Button label={fresh ? 'Create account' : 'Sign in'} onPress={submit} busy={busy} disabled={!ready} />

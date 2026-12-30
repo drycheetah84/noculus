@@ -19,9 +19,9 @@ import (
 // owners of every app and decide what gets into the Store.
 
 const (
-	maxDevApps     = 20 // per person
-	maxChannels    = 20 // per app
-	maxAppFiles    = 40 // per build
+	maxDevApps  = 20 // per person
+	maxChannels = 20 // per app
+	maxAppFiles = 40 // per build
 )
 
 var (
@@ -514,6 +514,9 @@ type conflictError struct{ graphapi.UserError }
 func conflict(text string) error { return conflictError{graphapi.UserError(text)} }
 
 func (s *Server) checkBuildQuota(ctx context.Context, u store.User, n int64) error {
+	if s.checkDisk(n) != nil {
+		return graphapi.UserError("The server is out of space.")
+	}
 	if u.IsAdmin || s.Cfg.UserQuotaBytes <= 0 {
 		return nil
 	}

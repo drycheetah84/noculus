@@ -25,7 +25,6 @@ type Config struct {
 	MaxUploadBytes    int64
 	UserQuotaBytes    int64
 	RegistrationOpen  bool
-	RegistrationCode  string
 	MaxOTAUploadBytes int64
 	OTAUpdateInterval int64
 	OTARequireDevice  bool
@@ -47,7 +46,6 @@ func Load() (Config, error) {
 		MaxUploadBytes:    envInt64("META_MAX_UPLOAD_BYTES", 4<<30),
 		UserQuotaBytes:    envInt64("META_USER_QUOTA_BYTES", 50<<30),
 		RegistrationOpen:  env("META_REGISTRATION_OPEN", "true") == "true",
-		RegistrationCode:  os.Getenv("META_REGISTRATION_CODE"),
 		MaxOTAUploadBytes: envInt64("META_MAX_OTA_UPLOAD_BYTES", 16<<30),
 		OTAUpdateInterval: envInt64("META_OTA_UPDATE_INTERVAL_MINUTES", 1440),
 		OTARequireDevice:  env("META_OTA_REQUIRE_DEVICE_TOKEN", "true") == "true",

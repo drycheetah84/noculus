@@ -48,7 +48,7 @@ export class Server {
 
   static async register(
     address: string,
-    f: { email: string; username: string; password: string; invite_code?: string },
+    f: { email: string; username: string; password: string },
   ): Promise<{ server: Server; user: User }> {
     const server = new Server(address);
     const r = await server.call('POST', '/api/v1/auth/register', { ...f, email: f.email.trim(), username: f.username.trim(), display_name: f.username.trim() });

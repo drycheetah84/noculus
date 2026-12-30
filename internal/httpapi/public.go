@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -24,9 +23,27 @@ func publicUser(u store.User) map[string]any {
 	}
 }
 
-func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
+// mayRegister refuses new accounts if registration is off, or if too many
+// were made from one address lately.
+func (s *Server) mayRegister(w http.ResponseWriter, r *http.Request) bool {
 	if !s.Cfg.RegistrationOpen {
-		writeAPIError(w, http.StatusForbidden, "registration is disabled", "Forbidden", 403)
+		writeAPIError(w, http.StatusForbidden, "New accounts are created by the administrator of this server.", "Forbidden", 403)
+		return false
+	}
+	if !s.codes.Allow("register|" + clientIP(r)) {
+		writeAPIError(w, http.StatusTooManyRequests, "Too many new accounts from here. Try again in 15 minutes.", "TooManyRequests", 429)
+		return false
+	}
+	return true
+}
+
+func (s *Server) registered(r *http.Request, u store.User) {
+	s.codes.Fail("register|" + clientIP(r))
+	s.Store.Audit(r.Context(), u.ID, "user.register", u.ID, nil)
+}
+
+func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
+	if !s.mayRegister(w, r) {
 		return
 	}
 	var req struct {
@@ -34,14 +51,9 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		Username    string `json:"username"`
 		DisplayName string `json:"display_name"`
 		Password    string `json:"password"`
-		InviteCode  string `json:"invite_code"`
 	}
 	if err := decodeJSONBody(r, &req, 1<<20); err != nil {
 		writeAPIError(w, http.StatusBadRequest, err.Error(), "BadRequest", 400)
-		return
-	}
-	if s.Cfg.RegistrationCode != "" && subtle.ConstantTimeCompare([]byte(req.InviteCode), []byte(s.Cfg.RegistrationCode)) != 1 {
-		writeAPIError(w, http.StatusForbidden, "invalid invite code", "Forbidden", 403)
 		return
 	}
 	u, token, err := s.Auth.Register(r.Context(), req.Email, req.Username, req.DisplayName, req.Password)
@@ -53,7 +65,7 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, err.Error(), "BadRequest", 400)
 		return
 	}
-	s.Store.Audit(r.Context(), u.ID, "user.register", u.ID, nil)
+	s.registered(r, u)
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"user": publicUser(u), "access_token": token, "token_type": "Bearer", "expires_in": int(s.Cfg.SessionTTL.Seconds()),
 	})

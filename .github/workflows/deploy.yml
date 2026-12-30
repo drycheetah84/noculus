@@ -56,4 +56,4 @@ jobs:
           check 'signing key' 200 "$(status $site/pki/server-signing.pub.pem)"
           check 'metrics' 404 "$(status $site/metrics)"
           check 'admin without a token' 401 "$(status $site/admin/v1/users)"
-          check 'account without an invite' 403 "$(status -H 'Content-Type: application/json' -d '{"email":"nobody@example.test","username":"nobody1","password":"not a real account"}' $site/api/v1/auth/register)"
+          check 'account without a name' 400 "$(status -H 'Content-Type: application/json' -d '{}' $site/api/v1/auth/register)"

@@ -13,6 +13,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"io"
 	"math/big"
 	"net/http"
@@ -87,6 +88,12 @@ func TestDeviceCodeLogin(t *testing.T) {
 	}
 	if r := poll(next.str("device_code")); r.code != 200 {
 		t.Fatalf("registered: %d %s", r.code, r.raw)
+	}
+	for i := 0; i < 12; i++ {
+		r := w.call("POST", "/api/v1/auth/register", "", map[string]any{"email": fmt.Sprintf("n%d@example.test", i), "username": fmt.Sprintf("newbie%d", i), "password": "correct horse battery"})
+		if want := map[bool]int{true: 201, false: 429}[i < 9]; r.code != want {
+			t.Fatalf("account %d: %d %s", i, r.code, r.raw)
+		}
 	}
 	w.s.Cfg.RegistrationOpen = false
 	third := w.call("POST", "/device/login", "", url.Values{})
