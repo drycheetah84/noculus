@@ -2,13 +2,18 @@ package httpapi
 
 import (
 	"context"
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io/fs"
 	"net/http"
 	"path"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/quest-private/meta-backend/internal/store"
 )
@@ -33,6 +38,7 @@ func (s *Server) siteRoutes(mux *http.ServeMux) {
 		mux.HandleFunc("GET "+p, s.handleSitePage)
 	}
 	mux.HandleFunc("GET /site/{file}", s.handleSiteFile)
+	mux.HandleFunc("GET /site/{version}/{file}", s.handleSiteFile)
 	mux.HandleFunc("GET /patches.json", s.handlePatches)
 	mux.HandleFunc("GET /downloads/{file}", s.handleDownload)
 	mux.HandleFunc("GET /images/{sha}", s.handleSiteImage)
@@ -70,10 +76,36 @@ func (s *Server) handleSitePage(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; img-src "+pictures+
 		"; media-src "+pictures+"; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
-	_, _ = w.Write(b)
+	_, _ = w.Write([]byte(versioned(string(b))))
+}
+
+// siteVersion is part of the address of every file of the website and changes
+// with their content. Proxies such as Cloudflare let browsers keep scripts for
+// hours whatever the server says, so a new release needs new addresses.
+var siteVersion = sync.OnceValue(func() string {
+	h := sha256.New()
+	_ = fs.WalkDir(siteFiles, "site", func(name string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		b, err := siteFiles.ReadFile(name)
+		fmt.Fprintf(h, "%s %d\n", name, len(b))
+		h.Write(b)
+		return err
+	})
+	return hex.EncodeToString(h.Sum(nil))[:12]
+})
+
+func versioned(page string) string {
+	return strings.ReplaceAll(page, `="/site/`, `="/site/`+siteVersion()+"/")
 }
 
 func (s *Server) handleSiteFile(w http.ResponseWriter, r *http.Request) {
+	if v := r.PathValue("version"); v != "" && v != siteVersion() {
+		w.Header().Set("Cache-Control", "no-store")
+		writeAPIError(w, http.StatusNotFound, "not found", "NotFound", 404)
+		return
+	}
 	name := r.PathValue("file")
 	typ := map[string]string{".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".woff2": "font/woff2", ".svg": "image/svg+xml", ".txt": "text/plain; charset=utf-8"}[path.Ext(name)]
 	b, err := siteFiles.ReadFile("site/" + name)
@@ -84,6 +116,9 @@ func (s *Server) handleSiteFile(w http.ResponseWriter, r *http.Request) {
 	tag := `"` + hexHash(string(b))[:24] + `"`
 	w.Header().Set("Content-Type", typ)
 	w.Header().Set("Cache-Control", "no-cache") // asked again each time, sent again only when changed
+	if r.PathValue("version") != "" {
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	}
 	w.Header().Set("ETag", tag)
 	if r.Header.Get("If-None-Match") == tag {
 		w.WriteHeader(http.StatusNotModified)

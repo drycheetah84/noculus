@@ -3,6 +3,7 @@ package httpapi
 import (
 	"encoding/json"
 	"net/http"
+	"path"
 	"regexp"
 	"strings"
 	"time"
@@ -184,6 +185,11 @@ func (s *Server) handleFallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.Graph.ServeSDK(w, r) {
+		return
+	}
+	// A link copied from a message may end in punctuation.
+	if to := path.Clean(strings.TrimRight(r.URL.Path, "/.,*)")); r.Method == http.MethodGet && strings.HasPrefix(to, "/") && to != "/" && to != r.URL.Path && strings.Contains(r.Header.Get("Accept"), "text/html") {
+		http.Redirect(w, r, to, http.StatusFound)
 		return
 	}
 	name := r.Method + " " + clip(digitsRE.ReplaceAllString(r.URL.Path, "{id}"), 200)

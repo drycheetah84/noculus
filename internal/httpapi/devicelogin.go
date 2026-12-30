@@ -217,7 +217,7 @@ func (s *Server) handleDevicePage(w http.ResponseWriter, r *http.Request) {
 	if s.Cfg.RegistrationOpen {
 		reg = "open"
 	}
-	_, _ = w.Write([]byte(strings.NewReplacer("{{NONCE}}", nonce, "{{REGISTRATION}}", reg).Replace(devicePage)))
+	_, _ = w.Write([]byte(strings.NewReplacer("{{NONCE}}", nonce, "{{REGISTRATION}}", reg).Replace(versioned(devicePage))))
 }
 
 type deviceApproval struct {

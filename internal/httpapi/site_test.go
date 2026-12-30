@@ -300,6 +300,22 @@ func TestSiteStoreAndAdmin(t *testing.T) {
 
 func TestSitePages(t *testing.T) {
 	w := newWorld(t)
+	for _, page := range []string{"/images", "/device"} {
+		body := string(w.call("GET", page, "", nil).raw)
+		at := strings.Index(body, "/site/"+siteVersion()+"/style.css")
+		if at < 0 || strings.Contains(body, `"/site/style.css`) {
+			t.Errorf("%s has files without a version", page)
+		}
+	}
+	if r := w.call("GET", "/site/"+siteVersion()+"/app.js", "", nil); r.code != 200 || !strings.Contains(r.h.Get("Cache-Control"), "immutable") {
+		t.Error("versioned file", r.code, r.h)
+	}
+	if r := w.call("GET", "/site/000000000000/app.js", "", nil); r.code != 404 {
+		t.Error("another version", r.code)
+	}
+	if r := w.call("GET", "/images.", "", nil, "Accept", "text/html"); r.code != 302 || r.h.Get("Location") != "/images" {
+		t.Error("link with a full stop", r.code, r.h)
+	}
 	for path, want := range map[string]string{"/": "text/html", "/store/1": "text/html", "/library": "text/html", "/manage/review": "text/html", "/developer/1/builds": "text/html", "/people/alice": "text/html", "/site/core.js": "text/javascript", "/site/app.js": "text/javascript", "/site/style.css": "text/css", "/site/figtree.woff2": "font/woff2", "/site/eye.svg": "image/svg+xml"} {
 		rec := httptest.NewRecorder()
 		w.h.ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
