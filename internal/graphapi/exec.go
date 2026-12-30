@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/quest-private/meta-backend/internal/auth"
 	"github.com/quest-private/meta-backend/internal/store"
@@ -55,8 +54,7 @@ func (x *exec) fail(err error) {
 // ok records err and reports whether the caller may continue. A missing
 // object is not a failure: GraphQL answers it with null.
 func (x *exec) ok(err error) bool {
-	var pg *pgconn.PgError
-	if errors.Is(err, store.ErrNotFound) || (errors.As(err, &pg) && pg.Code == "22P02") { // 22P02: id is not a UUID
+	if errors.Is(err, store.ErrNotFound) {
 		return false
 	}
 	x.fail(err)

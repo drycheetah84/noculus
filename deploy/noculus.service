@@ -1,7 +1,5 @@
 [Unit]
 Description=Noculus server
-Requires=noculus-db.service
-After=noculus-db.service
 
 [Service]
 WorkingDirectory=%h/noculus

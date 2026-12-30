@@ -2,12 +2,13 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5"
+	"github.com/quest-private/meta-backend/internal/database"
 )
 
 // Social edge kinds.
@@ -27,7 +28,7 @@ const (
 func NewObjectID() (string, error) { return randomNumericID(16) }
 
 func (s *Store) usersWhere(ctx context.Context, tail string, args ...any) ([]User, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT u.id::text, u.email, u.username, u.display_name, u.oculus_id, u.password_hash, u.is_admin, u.disabled, u.created_at FROM users u `+tail, args...)
+	rows, err := s.Pool.Query(ctx, `SELECT u.id, u.email, u.username, u.display_name, u.oculus_id, u.password_hash, u.is_admin, u.disabled, u.created_at FROM users u `+tail, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -44,11 +45,11 @@ func (s *Store) usersWhere(ctx context.Context, tail string, args ...any) ([]Use
 }
 
 func (s *Store) UsersByOculusIDs(ctx context.Context, ids []string) ([]User, error) {
-	return s.usersWhere(ctx, `WHERE u.oculus_id = ANY($1) AND NOT u.disabled ORDER BY u.username`, ids)
+	return s.usersWhere(ctx, `WHERE u.oculus_id  IN (SELECT value FROM json_each(?1)) AND NOT u.disabled ORDER BY u.username`, ids)
 }
 
 func (s *Store) UserByUsername(ctx context.Context, name string) (User, error) {
-	return scanUser(s.Pool.QueryRow(ctx, `SELECT `+userCols+` FROM users WHERE lower(username)=lower($1) AND NOT disabled`, strings.TrimPrefix(name, "@")))
+	return scanUser(s.Pool.QueryRow(ctx, `SELECT `+userCols+` FROM users WHERE fold(username)=fold(?1) AND NOT disabled`, strings.TrimPrefix(name, "@")))
 }
 
 func likeEscape(q string) string {
@@ -57,25 +58,25 @@ func likeEscape(q string) string {
 
 // SearchUsers matches username/display name and hides users on either side of a block.
 func (s *Store) SearchUsers(ctx context.Context, viewer, q string, limit int) ([]User, error) {
-	return s.usersWhere(ctx, `WHERE NOT u.disabled AND u.id <> $1::uuid
-		AND (u.username ILIKE $2 OR u.display_name ILIKE $2)
-		AND NOT EXISTS (SELECT 1 FROM social_edges b WHERE b.kind='block' AND ((b.src=$1::uuid AND b.dst=u.id) OR (b.dst=$1::uuid AND b.src=u.id)))
-		ORDER BY u.username LIMIT $3`, viewer, "%"+likeEscape(q)+"%", limit)
+	return s.usersWhere(ctx, `WHERE NOT u.disabled AND u.id <> ?1
+		AND (fold(u.username) LIKE fold(?2) ESCAPE '\' OR fold(u.display_name) LIKE fold(?2) ESCAPE '\')
+		AND NOT EXISTS (SELECT 1 FROM social_edges b WHERE b.kind='block' AND ((b.src=?1 AND b.dst=u.id) OR (b.dst=?1 AND b.src=u.id)))
+		ORDER BY u.username LIMIT ?3`, viewer, "%"+likeEscape(q)+"%", limit)
 }
 
 // EdgeTargets lists users the given user points at; EdgeSources the reverse.
 func (s *Store) EdgeTargets(ctx context.Context, user, kind string) ([]User, error) {
-	return s.usersWhere(ctx, `JOIN social_edges e ON e.dst=u.id WHERE e.src=$1::uuid AND e.kind=$2 AND NOT u.disabled ORDER BY e.created_at DESC`, user, kind)
+	return s.usersWhere(ctx, `JOIN social_edges e ON e.dst=u.id WHERE e.src=?1 AND e.kind=?2 AND NOT u.disabled ORDER BY e.created_at DESC`, user, kind)
 }
 
 func (s *Store) EdgeSources(ctx context.Context, user, kind string) ([]User, error) {
-	return s.usersWhere(ctx, `JOIN social_edges e ON e.src=u.id WHERE e.dst=$1::uuid AND e.kind=$2 AND NOT u.disabled ORDER BY e.created_at DESC`, user, kind)
+	return s.usersWhere(ctx, `JOIN social_edges e ON e.src=u.id WHERE e.dst=?1 AND e.kind=?2 AND NOT u.disabled ORDER BY e.created_at DESC`, user, kind)
 }
 
 // Relations returns every edge between two users: out (a→b) and in (b→a).
 func (s *Store) Relations(ctx context.Context, a, b string) (out, in map[string]bool, err error) {
 	out, in = map[string]bool{}, map[string]bool{}
-	rows, err := s.Pool.Query(ctx, `SELECT src=$1::uuid, kind FROM social_edges WHERE (src=$1::uuid AND dst=$2::uuid) OR (src=$2::uuid AND dst=$1::uuid)`, a, b)
+	rows, err := s.Pool.Query(ctx, `SELECT src=?1, kind FROM social_edges WHERE (src=?1 AND dst=?2) OR (src=?2 AND dst=?1)`, a, b)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -96,52 +97,52 @@ func (s *Store) Relations(ctx context.Context, a, b string) (out, in map[string]
 }
 
 func (s *Store) AddEdge(ctx context.Context, src, dst, kind string) error {
-	_, err := s.Pool.Exec(ctx, `INSERT INTO social_edges(src,dst,kind) VALUES($1::uuid,$2::uuid,$3) ON CONFLICT DO NOTHING`, src, dst, kind)
+	_, err := s.Pool.Exec(ctx, `INSERT INTO social_edges(src,dst,kind) VALUES(?1,?2,?3) ON CONFLICT DO NOTHING`, src, dst, kind)
 	return err
 }
 
 func (s *Store) RemoveEdge(ctx context.Context, src, dst, kind string) (bool, error) {
-	t, err := s.Pool.Exec(ctx, `DELETE FROM social_edges WHERE src=$1::uuid AND dst=$2::uuid AND kind=$3`, src, dst, kind)
+	t, err := s.Pool.Exec(ctx, `DELETE FROM social_edges WHERE src=?1 AND dst=?2 AND kind=?3`, src, dst, kind)
 	return t.RowsAffected() > 0, err
 }
 
 // PromoteEdge replaces a pending request edge with the accepted one. It
 // returns ErrNotFound if no such request exists.
 func (s *Store) PromoteEdge(ctx context.Context, src, dst, from, to string) error {
-	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
-		t, err := tx.Exec(ctx, `DELETE FROM social_edges WHERE src=$1::uuid AND dst=$2::uuid AND kind=$3`, src, dst, from)
+	return database.InTx(ctx, s.Pool, func(tx *database.Tx) error {
+		t, err := tx.Exec(ctx, `DELETE FROM social_edges WHERE src=?1 AND dst=?2 AND kind=?3`, src, dst, from)
 		if err != nil {
 			return err
 		}
 		if t.RowsAffected() == 0 {
 			return ErrNotFound
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO social_edges(src,dst,kind) VALUES($1::uuid,$2::uuid,$3) ON CONFLICT DO NOTHING`, src, dst, to)
+		_, err = tx.Exec(ctx, `INSERT INTO social_edges(src,dst,kind) VALUES(?1,?2,?3) ON CONFLICT DO NOTHING`, src, dst, to)
 		return err
 	})
 }
 
 // Block records the block and drops every follow/contact relation both ways.
 func (s *Store) Block(ctx context.Context, src, dst string) error {
-	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `DELETE FROM social_edges WHERE ((src=$1::uuid AND dst=$2::uuid) OR (src=$2::uuid AND dst=$1::uuid)) AND kind IN ('follow','follow_request','approved_contact','approved_request')`, src, dst); err != nil {
+	return database.InTx(ctx, s.Pool, func(tx *database.Tx) error {
+		if _, err := tx.Exec(ctx, `DELETE FROM social_edges WHERE ((src=?1 AND dst=?2) OR (src=?2 AND dst=?1)) AND kind IN ('follow','follow_request','approved_contact','approved_request')`, src, dst); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `INSERT INTO social_edges(src,dst,kind) VALUES($1::uuid,$2::uuid,'block') ON CONFLICT DO NOTHING`, src, dst)
+		_, err := tx.Exec(ctx, `INSERT INTO social_edges(src,dst,kind) VALUES(?1,?2,'block') ON CONFLICT DO NOTHING`, src, dst)
 		return err
 	})
 }
 
 func (s *Store) MarkRequestsSeen(ctx context.Context, user string) error {
-	_, err := s.Pool.Exec(ctx, `UPDATE social_edges SET seen=TRUE WHERE dst=$1::uuid AND kind='follow_request' AND NOT seen`, user)
+	_, err := s.Pool.Exec(ctx, `UPDATE social_edges SET seen=TRUE WHERE dst=?1 AND kind='follow_request' AND NOT seen`, user)
 	return err
 }
 
 // EdgeSeen reports whether dst has seen src's request.
 func (s *Store) EdgeSeen(ctx context.Context, src, dst, kind string) (bool, error) {
 	var seen bool
-	err := s.Pool.QueryRow(ctx, `SELECT seen FROM social_edges WHERE src=$1::uuid AND dst=$2::uuid AND kind=$3`, src, dst, kind).Scan(&seen)
-	if errors.Is(err, pgx.ErrNoRows) {
+	err := s.Pool.QueryRow(ctx, `SELECT seen FROM social_edges WHERE src=?1 AND dst=?2 AND kind=?3`, src, dst, kind).Scan(&seen)
+	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
 	return seen, err
@@ -149,22 +150,22 @@ func (s *Store) EdgeSeen(ctx context.Context, src, dst, kind string) (bool, erro
 
 // SuggestedUsers: friends-of-friends first, then other accounts on this server.
 func (s *Store) SuggestedUsers(ctx context.Context, user string, limit int) ([]User, error) {
-	return s.usersWhere(ctx, `WHERE NOT u.disabled AND u.id <> $1::uuid
-		AND NOT EXISTS (SELECT 1 FROM social_edges e WHERE e.src=$1::uuid AND e.dst=u.id AND e.kind IN ('follow','follow_request','block','hide_suggestion'))
-		AND NOT EXISTS (SELECT 1 FROM social_edges e WHERE e.dst=$1::uuid AND e.src=u.id AND e.kind='block')
-		ORDER BY (SELECT count(*) FROM social_edges a JOIN social_edges b ON b.src=a.dst AND b.kind='follow' WHERE a.src=$1::uuid AND a.kind='follow' AND b.dst=u.id) DESC, u.username LIMIT $2`, user, limit)
+	return s.usersWhere(ctx, `WHERE NOT u.disabled AND u.id <> ?1
+		AND NOT EXISTS (SELECT 1 FROM social_edges e WHERE e.src=?1 AND e.dst=u.id AND e.kind IN ('follow','follow_request','block','hide_suggestion'))
+		AND NOT EXISTS (SELECT 1 FROM social_edges e WHERE e.dst=?1 AND e.src=u.id AND e.kind='block')
+		ORDER BY (SELECT count(*) FROM social_edges a JOIN social_edges b ON b.src=a.dst AND b.kind='follow' WHERE a.src=?1 AND a.kind='follow' AND b.dst=u.id) DESC, u.username LIMIT ?2`, user, limit)
 }
 
 func (s *Store) MutualFollowCount(ctx context.Context, viewer, target string) (int, error) {
 	var n int
-	err := s.Pool.QueryRow(ctx, `SELECT count(*) FROM social_edges a JOIN social_edges b ON b.src=a.dst AND b.dst=$2::uuid AND b.kind='follow' WHERE a.src=$1::uuid AND a.kind='follow'`, viewer, target).Scan(&n)
+	err := s.Pool.QueryRow(ctx, `SELECT count(*) FROM social_edges a JOIN social_edges b ON b.src=a.dst AND b.dst=?2 AND b.kind='follow' WHERE a.src=?1 AND a.kind='follow'`, viewer, target).Scan(&n)
 	return n, err
 }
 
 // ---------- per-user state ----------
 
 func (s *Store) UserState(ctx context.Context, user string) (map[string]json.RawMessage, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT key, value FROM user_state WHERE user_id=$1::uuid`, user)
+	rows, err := s.Pool.Query(ctx, `SELECT key, value FROM user_state WHERE user_id=?1`, user)
 	if err != nil {
 		return nil, err
 	}
@@ -186,7 +187,7 @@ func (s *Store) SetUserState(ctx context.Context, user, key string, value any) e
 	if err != nil {
 		return err
 	}
-	_, err = s.Pool.Exec(ctx, `INSERT INTO user_state(user_id,key,value) VALUES($1::uuid,$2,$3) ON CONFLICT (user_id,key) DO UPDATE SET value=EXCLUDED.value, updated_at=now()`, user, key, b)
+	_, err = s.Pool.Exec(ctx, `INSERT INTO user_state(user_id,key,value) VALUES(?1,?2,?3) ON CONFLICT (user_id,key) DO UPDATE SET value=EXCLUDED.value, updated_at=now()`, user, key, string(b))
 	return err
 }
 
@@ -198,7 +199,7 @@ func (s *Store) InitUserState(ctx context.Context, user, key, value string) (str
 		return "", err
 	}
 	var got []byte
-	err = s.Pool.QueryRow(ctx, `INSERT INTO user_state(user_id,key,value) VALUES($1::uuid,$2,$3) ON CONFLICT (user_id,key) DO UPDATE SET key=EXCLUDED.key RETURNING value`, user, key, b).Scan(&got)
+	err = s.Pool.QueryRow(ctx, `INSERT INTO user_state(user_id,key,value) VALUES(?1,?2,?3) ON CONFLICT (user_id,key) DO UPDATE SET key=EXCLUDED.key RETURNING value`, user, key, string(b)).Scan(&got)
 	if err != nil {
 		return "", err
 	}
@@ -208,15 +209,15 @@ func (s *Store) InitUserState(ctx context.Context, user, key, value string) (str
 }
 
 func (s *Store) UpdateUserNames(ctx context.Context, user, username, display string) error {
-	_, err := s.Pool.Exec(ctx, `UPDATE users SET username=COALESCE(NULLIF($2,''),username), display_name=COALESCE(NULLIF($3,''),display_name) WHERE id=$1::uuid`, user, username, display)
-	if err != nil && strings.Contains(err.Error(), "23505") {
+	_, err := s.Pool.Exec(ctx, `UPDATE users SET username=COALESCE(NULLIF(?2,''),username), display_name=COALESCE(NULLIF(?3,''),display_name) WHERE id=?1`, user, username, display)
+	if err != nil && IsDuplicate(err) {
 		return ErrConflict
 	}
 	return err
 }
 
 func (s *Store) SetUserDisabled(ctx context.Context, user string, disabled bool) error {
-	_, err := s.Pool.Exec(ctx, `UPDATE users SET disabled=$2 WHERE id=$1::uuid`, user, disabled)
+	_, err := s.Pool.Exec(ctx, `UPDATE users SET disabled=?2 WHERE id=?1`, user, disabled)
 	return err
 }
 
@@ -230,12 +231,12 @@ type Group struct {
 	CreatedAt                       time.Time
 }
 
-const groupCols = `g.id, g.name, g.description, g.image_url, g.is_public, g.requires_approval, g.is_direct, COALESCE(g.creator::text,''), g.app_id, g.link_hash, g.created_at`
+const groupCols = `g.id, g.name, g.description, g.image_url, g.is_public, g.requires_approval, g.is_direct, COALESCE(g.creator,''), g.app_id, g.link_hash, g.created_at`
 
-func scanGroup(row pgx.Row) (Group, error) {
+func scanGroup(row database.Row) (Group, error) {
 	var g Group
 	err := row.Scan(&g.ID, &g.Name, &g.Description, &g.ImageURL, &g.IsPublic, &g.RequiresApproval, &g.IsDirect, &g.Creator, &g.AppID, &g.LinkHash, &g.CreatedAt)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, sql.ErrNoRows) {
 		return g, ErrNotFound
 	}
 	return g, err
@@ -267,15 +268,15 @@ func (s *Store) CreateGroup(ctx context.Context, g Group, members []string) (Gro
 	if g.LinkHash, err = randomNumericID(24); err != nil {
 		return g, err
 	}
-	err = pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `INSERT INTO social_groups(id,name,description,image_url,is_public,requires_approval,is_direct,creator,app_id,link_hash) VALUES($1,$2,$3,$4,$5,$6,$7,$8::uuid,$9,$10)`,
+	err = database.InTx(ctx, s.Pool, func(tx *database.Tx) error {
+		if _, err := tx.Exec(ctx, `INSERT INTO social_groups(id,name,description,image_url,is_public,requires_approval,is_direct,creator,app_id,link_hash) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)`,
 			g.ID, g.Name, g.Description, g.ImageURL, g.IsPublic, g.RequiresApproval, g.IsDirect, g.Creator, g.AppID, g.LinkHash); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO social_group_members(group_id,user_id,role) VALUES($1,$2::uuid,'admin')`, g.ID, g.Creator); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO social_group_members(group_id,user_id,role) VALUES(?1,?2,'admin')`, g.ID, g.Creator); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `INSERT INTO social_group_members(group_id,user_id,role,invited_by) SELECT $1, m::uuid, 'member', $3::uuid FROM unnest($2::text[]) m ON CONFLICT DO NOTHING`, g.ID, members, g.Creator)
+		_, err := tx.Exec(ctx, `INSERT INTO social_group_members(group_id,user_id,role,invited_by) SELECT ?1, m.value, 'member', ?3 FROM json_each(?2) m WHERE TRUE ON CONFLICT DO NOTHING`, g.ID, members, g.Creator)
 		return err
 	})
 	g.CreatedAt = time.Now()
@@ -283,31 +284,31 @@ func (s *Store) CreateGroup(ctx context.Context, g Group, members []string) (Gro
 }
 
 func (s *Store) GroupByID(ctx context.Context, id string) (Group, error) {
-	return scanGroup(s.Pool.QueryRow(ctx, `SELECT `+groupCols+` FROM social_groups g WHERE g.id=$1`, id))
+	return scanGroup(s.Pool.QueryRow(ctx, `SELECT `+groupCols+` FROM social_groups g WHERE g.id=?1`, id))
 }
 
 func (s *Store) GroupByLink(ctx context.Context, hash string) (Group, error) {
-	return scanGroup(s.Pool.QueryRow(ctx, `SELECT `+groupCols+` FROM social_groups g WHERE g.link_hash=$1`, hash))
+	return scanGroup(s.Pool.QueryRow(ctx, `SELECT `+groupCols+` FROM social_groups g WHERE g.link_hash=?1`, hash))
 }
 
 // DirectGroup finds the 1:1 thread between two users.
 func (s *Store) DirectGroup(ctx context.Context, a, b string) (Group, error) {
 	return scanGroup(s.Pool.QueryRow(ctx, `SELECT `+groupCols+` FROM social_groups g WHERE g.is_direct
-		AND EXISTS (SELECT 1 FROM social_group_members m WHERE m.group_id=g.id AND m.user_id=$1::uuid)
-		AND EXISTS (SELECT 1 FROM social_group_members m WHERE m.group_id=g.id AND m.user_id=$2::uuid) ORDER BY g.created_at LIMIT 1`, a, b))
+		AND EXISTS (SELECT 1 FROM social_group_members m WHERE m.group_id=g.id AND m.user_id=?1)
+		AND EXISTS (SELECT 1 FROM social_group_members m WHERE m.group_id=g.id AND m.user_id=?2) ORDER BY g.created_at LIMIT 1`, a, b))
 }
 
 func (s *Store) GroupsForUser(ctx context.Context, user string) ([]Group, error) {
-	return s.groupsWhere(ctx, `JOIN social_group_members m ON m.group_id=g.id WHERE m.user_id=$1::uuid AND m.role IN ('admin','member') ORDER BY g.created_at DESC`, user)
+	return s.groupsWhere(ctx, `JOIN social_group_members m ON m.group_id=g.id WHERE m.user_id=?1 AND m.role IN ('admin','member') ORDER BY g.created_at DESC`, user)
 }
 
 func (s *Store) SearchPublicGroups(ctx context.Context, viewer, q string, limit int) ([]Group, error) {
-	return s.groupsWhere(ctx, `WHERE g.is_public AND (g.name ILIKE $2 OR g.description ILIKE $2)
-		AND NOT EXISTS (SELECT 1 FROM social_group_members m WHERE m.group_id=g.id AND m.user_id=$1::uuid AND m.role='banned') ORDER BY g.name LIMIT $3`, viewer, "%"+likeEscape(q)+"%", limit)
+	return s.groupsWhere(ctx, `WHERE g.is_public AND (fold(g.name) LIKE fold(?2) ESCAPE '\' OR fold(g.description) LIKE fold(?2) ESCAPE '\')
+		AND NOT EXISTS (SELECT 1 FROM social_group_members m WHERE m.group_id=g.id AND m.user_id=?1 AND m.role='banned') ORDER BY g.name LIMIT ?3`, viewer, "%"+likeEscape(q)+"%", limit)
 }
 
 func (s *Store) UpdateGroup(ctx context.Context, g Group) error {
-	_, err := s.Pool.Exec(ctx, `UPDATE social_groups SET name=$2, description=$3, image_url=$4, requires_approval=$5, app_id=$6 WHERE id=$1`, g.ID, g.Name, g.Description, g.ImageURL, g.RequiresApproval, g.AppID)
+	_, err := s.Pool.Exec(ctx, `UPDATE social_groups SET name=?2, description=?3, image_url=?4, requires_approval=?5, app_id=?6 WHERE id=?1`, g.ID, g.Name, g.Description, g.ImageURL, g.RequiresApproval, g.AppID)
 	return err
 }
 
@@ -316,36 +317,36 @@ func (s *Store) RotateGroupLink(ctx context.Context, id string) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	_, err = s.Pool.Exec(ctx, `UPDATE social_groups SET link_hash=$2 WHERE id=$1`, id, h)
+	_, err = s.Pool.Exec(ctx, `UPDATE social_groups SET link_hash=?2 WHERE id=?1`, id, h)
 	return h, err
 }
 
 func (s *Store) DeleteGroup(ctx context.Context, id string) error {
-	_, err := s.Pool.Exec(ctx, `DELETE FROM social_groups WHERE id=$1`, id)
+	_, err := s.Pool.Exec(ctx, `DELETE FROM social_groups WHERE id=?1`, id)
 	return err
 }
 
 func (s *Store) GroupUsers(ctx context.Context, group string, roles ...string) ([]User, error) {
-	return s.usersWhere(ctx, `JOIN social_group_members m ON m.user_id=u.id WHERE m.group_id=$1 AND m.role = ANY($2) AND NOT u.disabled ORDER BY m.created_at`, group, roles)
+	return s.usersWhere(ctx, `JOIN social_group_members m ON m.user_id=u.id WHERE m.group_id=?1 AND m.role  IN (SELECT value FROM json_each(?2)) AND NOT u.disabled ORDER BY m.created_at`, group, roles)
 }
 
 // GroupRole returns "" when the user has no relation with the group.
 func (s *Store) GroupRole(ctx context.Context, group, user string) (string, error) {
 	var r string
-	err := s.Pool.QueryRow(ctx, `SELECT role FROM social_group_members WHERE group_id=$1 AND user_id=$2::uuid`, group, user).Scan(&r)
-	if errors.Is(err, pgx.ErrNoRows) {
+	err := s.Pool.QueryRow(ctx, `SELECT role FROM social_group_members WHERE group_id=?1 AND user_id=?2`, group, user).Scan(&r)
+	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
 	return r, err
 }
 
 func (s *Store) SetGroupRole(ctx context.Context, group, user, role, by string) error {
-	_, err := s.Pool.Exec(ctx, `INSERT INTO social_group_members(group_id,user_id,role,invited_by) VALUES($1,$2::uuid,$3,NULLIF($4,'')::uuid) ON CONFLICT (group_id,user_id) DO UPDATE SET role=EXCLUDED.role`, group, user, role, by)
+	_, err := s.Pool.Exec(ctx, `INSERT INTO social_group_members(group_id,user_id,role,invited_by) VALUES(?1,?2,?3,NULLIF(?4,'')) ON CONFLICT (group_id,user_id) DO UPDATE SET role=EXCLUDED.role`, group, user, role, by)
 	return err
 }
 
 func (s *Store) RemoveGroupMember(ctx context.Context, group, user string) error {
-	_, err := s.Pool.Exec(ctx, `DELETE FROM social_group_members WHERE group_id=$1 AND user_id=$2::uuid`, group, user)
+	_, err := s.Pool.Exec(ctx, `DELETE FROM social_group_members WHERE group_id=?1 AND user_id=?2`, group, user)
 	return err
 }
 
@@ -353,11 +354,11 @@ func (s *Store) RemoveGroupMember(ctx context.Context, group, user string) error
 
 func (s *Store) AddMessage(ctx context.Context, group, sender, body, sticker string) (int64, error) {
 	var id int64
-	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
-		if err := tx.QueryRow(ctx, `INSERT INTO social_messages(group_id,sender,body,sticker_id) VALUES($1,$2::uuid,$3,$4) RETURNING id`, group, sender, body, sticker).Scan(&id); err != nil {
+	err := database.InTx(ctx, s.Pool, func(tx *database.Tx) error {
+		if err := tx.QueryRow(ctx, `INSERT INTO social_messages(group_id,sender,body,sticker_id) VALUES(?1,?2,?3,?4) RETURNING id`, group, sender, body, sticker).Scan(&id); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `UPDATE social_group_members SET last_read=$3 WHERE group_id=$1 AND user_id=$2::uuid`, group, sender, id)
+		_, err := tx.Exec(ctx, `UPDATE social_group_members SET last_read=?3 WHERE group_id=?1 AND user_id=?2`, group, sender, id)
 		return err
 	})
 	return id, err
@@ -374,7 +375,7 @@ type Message struct {
 // Messages returns up to limit messages newer than after, oldest first, and
 // marks them read for the reader.
 func (s *Store) Messages(ctx context.Context, group, reader string, after int64, limit int) ([]Message, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT m.id, u.oculus_id, m.body, m.sticker_id, m.created_at FROM social_messages m JOIN users u ON u.id=m.sender WHERE m.group_id=$1 AND m.id>$2 ORDER BY m.id LIMIT $3`, group, after, limit)
+	rows, err := s.Pool.Query(ctx, `SELECT m.id, u.oculus_id, m.body, m.sticker_id, m.created_at FROM social_messages m JOIN users u ON u.id=m.sender WHERE m.group_id=?1 AND m.id>?2 ORDER BY m.id LIMIT ?3`, group, after, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -391,14 +392,14 @@ func (s *Store) Messages(ctx context.Context, group, reader string, after int64,
 		return nil, err
 	}
 	if len(out) > 0 {
-		_, err = s.Pool.Exec(ctx, `UPDATE social_group_members SET last_read=GREATEST(last_read,$3) WHERE group_id=$1 AND user_id=$2::uuid`, group, reader, out[len(out)-1].ID)
+		_, err = s.Pool.Exec(ctx, `UPDATE social_group_members SET last_read=max(last_read,?3) WHERE group_id=?1 AND user_id=?2`, group, reader, out[len(out)-1].ID)
 	}
 	return out, err
 }
 
 func (s *Store) UnreadThreads(ctx context.Context, user string) (int, error) {
 	var n int
-	err := s.Pool.QueryRow(ctx, `SELECT count(*) FROM social_group_members m WHERE m.user_id=$1::uuid AND m.role IN ('admin','member') AND EXISTS (SELECT 1 FROM social_messages x WHERE x.group_id=m.group_id AND x.id>m.last_read)`, user).Scan(&n)
+	err := s.Pool.QueryRow(ctx, `SELECT count(*) FROM social_group_members m WHERE m.user_id=?1 AND m.role IN ('admin','member') AND EXISTS (SELECT 1 FROM social_messages x WHERE x.group_id=m.group_id AND x.id>m.last_read)`, user).Scan(&n)
 	return n, err
 }
 
@@ -409,31 +410,31 @@ type Party struct {
 	MaxSize                         int
 }
 
-const partyCols = `p.id, p.group_id, COALESCE(p.leader::text,''), p.join_policy, p.max_size`
+const partyCols = `p.id, p.group_id, COALESCE(p.leader,''), p.join_policy, p.max_size`
 
-func scanParty(row pgx.Row) (Party, error) {
+func scanParty(row database.Row) (Party, error) {
 	var p Party
 	err := row.Scan(&p.ID, &p.GroupID, &p.Leader, &p.JoinPolicy, &p.MaxSize)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, sql.ErrNoRows) {
 		return p, ErrNotFound
 	}
 	return p, err
 }
 
 func (s *Store) PartyByID(ctx context.Context, id string) (Party, error) {
-	return scanParty(s.Pool.QueryRow(ctx, `SELECT `+partyCols+` FROM parties p WHERE p.id=$1`, id))
+	return scanParty(s.Pool.QueryRow(ctx, `SELECT `+partyCols+` FROM parties p WHERE p.id=?1`, id))
 }
 
 func (s *Store) PartyByGroup(ctx context.Context, group string) (Party, error) {
-	return scanParty(s.Pool.QueryRow(ctx, `SELECT `+partyCols+` FROM parties p WHERE p.group_id=$1 ORDER BY p.created_at DESC LIMIT 1`, group))
+	return scanParty(s.Pool.QueryRow(ctx, `SELECT `+partyCols+` FROM parties p WHERE p.group_id=?1 ORDER BY p.created_at DESC LIMIT 1`, group))
 }
 
 func (s *Store) CurrentParty(ctx context.Context, user string) (Party, error) {
-	return scanParty(s.Pool.QueryRow(ctx, `SELECT `+partyCols+` FROM parties p JOIN party_members m ON m.party_id=p.id WHERE m.user_id=$1::uuid AND m.state='joined'`, user))
+	return scanParty(s.Pool.QueryRow(ctx, `SELECT `+partyCols+` FROM parties p JOIN party_members m ON m.party_id=p.id WHERE m.user_id=?1 AND m.state='joined'`, user))
 }
 
 func (s *Store) InvitedParties(ctx context.Context, user string) ([]Party, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT `+partyCols+` FROM parties p JOIN party_members m ON m.party_id=p.id WHERE m.user_id=$1::uuid AND m.state='invited' ORDER BY m.created_at DESC`, user)
+	rows, err := s.Pool.Query(ctx, `SELECT `+partyCols+` FROM parties p JOIN party_members m ON m.party_id=p.id WHERE m.user_id=?1 AND m.state='invited' ORDER BY m.created_at DESC`, user)
 	if err != nil {
 		return nil, err
 	}
@@ -450,13 +451,13 @@ func (s *Store) InvitedParties(ctx context.Context, user string) ([]Party, error
 }
 
 func (s *Store) PartyUsers(ctx context.Context, party, state string) ([]User, error) {
-	return s.usersWhere(ctx, `JOIN party_members m ON m.user_id=u.id WHERE m.party_id=$1 AND m.state=$2 AND NOT u.disabled ORDER BY m.created_at`, party, state)
+	return s.usersWhere(ctx, `JOIN party_members m ON m.user_id=u.id WHERE m.party_id=?1 AND m.state=?2 AND NOT u.disabled ORDER BY m.created_at`, party, state)
 }
 
 func (s *Store) PartyInviter(ctx context.Context, party, user string) (string, error) {
 	var by string
-	err := s.Pool.QueryRow(ctx, `SELECT COALESCE(invited_by::text,'') FROM party_members WHERE party_id=$1 AND user_id=$2::uuid`, party, user).Scan(&by)
-	if errors.Is(err, pgx.ErrNoRows) {
+	err := s.Pool.QueryRow(ctx, `SELECT COALESCE(invited_by,'') FROM party_members WHERE party_id=?1 AND user_id=?2`, party, user).Scan(&by)
+	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
 	return by, err
@@ -471,7 +472,7 @@ func (s *Store) EnsureParty(ctx context.Context, group, leader string) (Party, e
 	if err != nil {
 		return Party{}, err
 	}
-	_, err = s.Pool.Exec(ctx, `INSERT INTO parties(id,group_id,leader) VALUES($1,$2,$3::uuid)`, id, group, leader)
+	_, err = s.Pool.Exec(ctx, `INSERT INTO parties(id,group_id,leader) VALUES(?1,?2,?3)`, id, group, leader)
 	if err != nil {
 		return Party{}, err
 	}
@@ -480,41 +481,41 @@ func (s *Store) EnsureParty(ctx context.Context, group, leader string) (Party, e
 
 // leaveTx removes the user from the party they are in; the last one out ends
 // it, and a departing leader hands over to the longest-standing member.
-func leaveTx(ctx context.Context, tx pgx.Tx, user string) error {
+func leaveTx(ctx context.Context, tx *database.Tx, user string) error {
 	var party string
-	err := tx.QueryRow(ctx, `DELETE FROM party_members WHERE user_id=$1::uuid AND state='joined' RETURNING party_id`, user).Scan(&party)
-	if errors.Is(err, pgx.ErrNoRows) {
+	err := tx.QueryRow(ctx, `DELETE FROM party_members WHERE user_id=?1 AND state='joined' RETURNING party_id`, user).Scan(&party)
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM parties p WHERE p.id=$1 AND NOT EXISTS (SELECT 1 FROM party_members m WHERE m.party_id=p.id AND m.state='joined')`, party); err != nil {
+	if _, err := tx.Exec(ctx, `DELETE FROM parties AS p WHERE p.id=?1 AND NOT EXISTS (SELECT 1 FROM party_members m WHERE m.party_id=p.id AND m.state='joined')`, party); err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, `UPDATE parties SET leader=(SELECT user_id FROM party_members WHERE party_id=$1 AND state='joined' ORDER BY created_at LIMIT 1) WHERE id=$1 AND leader=$2::uuid`, party, user)
+	_, err = tx.Exec(ctx, `UPDATE parties SET leader=(SELECT user_id FROM party_members WHERE party_id=?1 AND state='joined' ORDER BY created_at LIMIT 1) WHERE id=?1 AND leader=?2`, party, user)
 	return err
 }
 
 func (s *Store) LeaveParty(ctx context.Context, user string) error {
-	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error { return leaveTx(ctx, tx, user) })
+	return database.InTx(ctx, s.Pool, func(tx *database.Tx) error { return leaveTx(ctx, tx, user) })
 }
 
 // JoinParty moves the user into the party. It returns ErrConflict when full.
 func (s *Store) JoinParty(ctx context.Context, party, user string) error {
-	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+	return database.InTx(ctx, s.Pool, func(tx *database.Tx) error {
 		var max, n int
-		if err := tx.QueryRow(ctx, `SELECT max_size FROM parties WHERE id=$1 FOR UPDATE`, party).Scan(&max); err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
+		if err := tx.QueryRow(ctx, `SELECT max_size FROM parties WHERE id=?1`, party).Scan(&max); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
 				return ErrNotFound
 			}
 			return err
 		}
 		var already bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM party_members WHERE party_id=$1 AND user_id=$2::uuid AND state='joined')`, party, user).Scan(&already); err != nil || already {
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM party_members WHERE party_id=?1 AND user_id=?2 AND state='joined')`, party, user).Scan(&already); err != nil || already {
 			return err
 		}
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM party_members WHERE party_id=$1 AND state='joined'`, party).Scan(&n); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM party_members WHERE party_id=?1 AND state='joined'`, party).Scan(&n); err != nil {
 			return err
 		}
 		if n >= max {
@@ -523,25 +524,25 @@ func (s *Store) JoinParty(ctx context.Context, party, user string) error {
 		if err := leaveTx(ctx, tx, user); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO party_members(party_id,user_id,state) VALUES($1,$2::uuid,'joined') ON CONFLICT (party_id,user_id) DO UPDATE SET state='joined'`, party, user); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO party_members(party_id,user_id,state) VALUES(?1,?2,'joined') ON CONFLICT (party_id,user_id) DO UPDATE SET state='joined'`, party, user); err != nil {
 			return err
 		}
 		// Everyone who shared a party with this user becomes "recently met".
 		_, err := tx.Exec(ctx, `INSERT INTO social_edges(src,dst,kind)
-			SELECT a,b,'met' FROM (SELECT $2::uuid a, user_id b FROM party_members WHERE party_id=$1 AND state='joined' AND user_id<>$2::uuid
-			UNION SELECT user_id, $2::uuid FROM party_members WHERE party_id=$1 AND state='joined' AND user_id<>$2::uuid) x
+			SELECT a,b,'met' FROM (SELECT ?2 a, user_id b FROM party_members WHERE party_id=?1 AND state='joined' AND user_id<>?2
+			UNION SELECT user_id, ?2 FROM party_members WHERE party_id=?1 AND state='joined' AND user_id<>?2) x WHERE TRUE
 			ON CONFLICT (src,kind,dst) DO UPDATE SET created_at=now()`, party, user)
 		return err
 	})
 }
 
 func (s *Store) InviteToParty(ctx context.Context, party, user, by string) error {
-	_, err := s.Pool.Exec(ctx, `INSERT INTO party_members(party_id,user_id,state,invited_by) VALUES($1,$2::uuid,'invited',$3::uuid) ON CONFLICT DO NOTHING`, party, user, by)
+	_, err := s.Pool.Exec(ctx, `INSERT INTO party_members(party_id,user_id,state,invited_by) VALUES(?1,?2,'invited',?3) ON CONFLICT DO NOTHING`, party, user, by)
 	return err
 }
 
 func (s *Store) CancelPartyInvite(ctx context.Context, party, user string) error {
-	_, err := s.Pool.Exec(ctx, `DELETE FROM party_members WHERE party_id=$1 AND user_id=$2::uuid AND state='invited'`, party, user)
+	_, err := s.Pool.Exec(ctx, `DELETE FROM party_members WHERE party_id=?1 AND user_id=?2 AND state='invited'`, party, user)
 	return err
 }
 
@@ -558,23 +559,23 @@ type Presence struct {
 
 func (p Presence) Online() bool { return time.Since(p.UpdatedAt) < PresenceTTL }
 
-const presenceCols = `presence_id, user_id::text, app_id, destination, lobby_session, match_session, deeplink, joinable, updated_at`
+const presenceCols = `presence_id, user_id, app_id, destination, lobby_session, match_session, deeplink, joinable, updated_at`
 
-func scanPresence(row pgx.Row) (Presence, error) {
+func scanPresence(row database.Row) (Presence, error) {
 	var p Presence
 	err := row.Scan(&p.ID, &p.UserID, &p.AppID, &p.Destination, &p.Lobby, &p.Match, &p.Deeplink, &p.Joinable, &p.UpdatedAt)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, sql.ErrNoRows) {
 		return p, ErrNotFound
 	}
 	return p, err
 }
 
 func (s *Store) PresenceOf(ctx context.Context, user string) (Presence, error) {
-	return scanPresence(s.Pool.QueryRow(ctx, `SELECT `+presenceCols+` FROM presence WHERE user_id=$1::uuid`, user))
+	return scanPresence(s.Pool.QueryRow(ctx, `SELECT `+presenceCols+` FROM presence WHERE user_id=?1`, user))
 }
 
 func (s *Store) PresenceByID(ctx context.Context, id string) (Presence, error) {
-	return scanPresence(s.Pool.QueryRow(ctx, `SELECT `+presenceCols+` FROM presence WHERE presence_id=$1`, id))
+	return scanPresence(s.Pool.QueryRow(ctx, `SELECT `+presenceCols+` FROM presence WHERE presence_id=?1`, id))
 }
 
 func (s *Store) SetPresence(ctx context.Context, p Presence) (Presence, error) {
@@ -582,7 +583,7 @@ func (s *Store) SetPresence(ctx context.Context, p Presence) (Presence, error) {
 	if err != nil {
 		return p, err
 	}
-	return scanPresence(s.Pool.QueryRow(ctx, `INSERT INTO presence(user_id,presence_id,app_id,destination,lobby_session,match_session,deeplink,joinable) VALUES($1::uuid,$2,$3,$4,$5,$6,$7,$8)
+	return scanPresence(s.Pool.QueryRow(ctx, `INSERT INTO presence(user_id,presence_id,app_id,destination,lobby_session,match_session,deeplink,joinable) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)
 		ON CONFLICT (user_id) DO UPDATE SET app_id=EXCLUDED.app_id, destination=EXCLUDED.destination, lobby_session=EXCLUDED.lobby_session, match_session=EXCLUDED.match_session, deeplink=EXCLUDED.deeplink, joinable=EXCLUDED.joinable, updated_at=now() RETURNING `+presenceCols,
 		p.UserID, id, p.AppID, p.Destination, p.Lobby, p.Match, p.Deeplink, p.Joinable))
 }
@@ -593,12 +594,12 @@ func (s *Store) TouchPresence(ctx context.Context, user string) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.Pool.Exec(ctx, `INSERT INTO presence(user_id,presence_id) VALUES($1::uuid,$2) ON CONFLICT (user_id) DO UPDATE SET updated_at=now() WHERE presence.updated_at < now() - interval '30 seconds'`, user, id)
+	_, err = s.Pool.Exec(ctx, `INSERT INTO presence(user_id,presence_id) VALUES(?1,?2) ON CONFLICT (user_id) DO UPDATE SET updated_at=now() WHERE presence.updated_at < ago(30)`, user, id)
 	return err
 }
 
 func (s *Store) LobbyUsers(ctx context.Context, lobby string) ([]User, error) {
-	return s.usersWhere(ctx, `JOIN presence p ON p.user_id=u.id WHERE p.lobby_session=$1 AND p.updated_at > now() - interval '5 minutes' AND NOT u.disabled ORDER BY u.username`, lobby)
+	return s.usersWhere(ctx, `JOIN presence p ON p.user_id=u.id WHERE p.lobby_session=?1 AND p.updated_at > ago(300) AND NOT u.disabled ORDER BY u.username`, lobby)
 }
 
 // ---------- records ----------
@@ -609,13 +610,13 @@ type Record struct {
 	CreatedAt, UpdatedAt              time.Time
 }
 
-const recordCols = `id, kind, COALESCE(user_id::text,''), subject, status, data, created_at, updated_at`
+const recordCols = `id, kind, COALESCE(user_id,''), subject, status, data, created_at, updated_at`
 
-func scanRecord(row pgx.Row) (Record, error) {
+func scanRecord(row database.Row) (Record, error) {
 	var r Record
 	var data []byte
 	err := row.Scan(&r.ID, &r.Kind, &r.UserID, &r.Subject, &r.Status, &data, &r.CreatedAt, &r.UpdatedAt)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, sql.ErrNoRows) {
 		return r, ErrNotFound
 	}
 	if err != nil {
@@ -647,9 +648,9 @@ func (s *Store) PutRecord(ctx context.Context, r Record, ttl time.Duration) (Rec
 		t := time.Now().Add(ttl)
 		exp = &t
 	}
-	return scanRecord(s.Pool.QueryRow(ctx, `INSERT INTO records(id,kind,user_id,subject,status,data,expires_at) VALUES($1,$2,NULLIF($3,'')::uuid,$4,$5,$6,$7)
+	return scanRecord(s.Pool.QueryRow(ctx, `INSERT INTO records(id,kind,user_id,subject,status,data,expires_at) VALUES(?1,?2,NULLIF(?3,''),?4,?5,?6,?7)
 		ON CONFLICT (id) DO UPDATE SET subject=EXCLUDED.subject, status=EXCLUDED.status, data=EXCLUDED.data, updated_at=now(), expires_at=EXCLUDED.expires_at
-		WHERE records.kind=EXCLUDED.kind AND records.user_id IS NOT DISTINCT FROM EXCLUDED.user_id RETURNING `+recordCols, r.ID, r.Kind, r.UserID, r.Subject, r.Status, b, exp))
+		WHERE records.kind=EXCLUDED.kind AND records.user_id IS NOT DISTINCT FROM EXCLUDED.user_id RETURNING `+recordCols, r.ID, r.Kind, r.UserID, r.Subject, r.Status, string(b), exp))
 }
 
 // InitRecord inserts a record once and returns whichever version won.
@@ -658,19 +659,19 @@ func (s *Store) InitRecord(ctx context.Context, r Record) (Record, error) {
 	if err != nil {
 		return r, err
 	}
-	if _, err := s.Pool.Exec(ctx, `INSERT INTO records(id,kind,data) VALUES($1,$2,$3) ON CONFLICT (id) DO NOTHING`, r.ID, r.Kind, b); err != nil {
+	if _, err := s.Pool.Exec(ctx, `INSERT INTO records(id,kind,data) VALUES(?1,?2,?3) ON CONFLICT (id) DO NOTHING`, r.ID, r.Kind, string(b)); err != nil {
 		return r, err
 	}
 	return s.RecordByID(ctx, r.Kind, r.ID)
 }
 
 func (s *Store) RecordByID(ctx context.Context, kind, id string) (Record, error) {
-	return scanRecord(s.Pool.QueryRow(ctx, `SELECT `+recordCols+` FROM records WHERE kind=$1 AND id=$2 AND (expires_at IS NULL OR expires_at>now())`, kind, id))
+	return scanRecord(s.Pool.QueryRow(ctx, `SELECT `+recordCols+` FROM records WHERE kind=?1 AND id=?2 AND (expires_at IS NULL OR expires_at>now())`, kind, id))
 }
 
 // Records lists newest first. Empty user or subject means any.
 func (s *Store) Records(ctx context.Context, kind, user, subject string, limit int) ([]Record, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT `+recordCols+` FROM records WHERE kind=$1 AND ($2='' OR user_id=NULLIF($2,'')::uuid) AND ($3='' OR subject=$3) AND (expires_at IS NULL OR expires_at>now()) ORDER BY created_at DESC, id LIMIT $4`, kind, user, subject, limit)
+	rows, err := s.Pool.Query(ctx, `SELECT `+recordCols+` FROM records WHERE kind=?1 AND (?2='' OR user_id=NULLIF(?2,'')) AND (?3='' OR subject=?3) AND (expires_at IS NULL OR expires_at>now()) ORDER BY created_at DESC, id LIMIT ?4`, kind, user, subject, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -694,7 +695,7 @@ type RatingTotal struct {
 
 // RatingTotals returns the ratings of all apps by app id.
 func (s *Store) RatingTotals(ctx context.Context) (map[string]RatingTotal, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT subject, count(*), avg(CASE WHEN data->>'score' ~ '^[0-9]{1,2}$' THEN (data->>'score')::int ELSE 0 END)::float8 FROM records WHERE kind='app_review' AND (expires_at IS NULL OR expires_at>now()) GROUP BY subject`)
+	rows, err := s.Pool.Query(ctx, `SELECT subject, count(*), avg(CASE WHEN data->>'score' GLOB '[0-9]' OR data->>'score' GLOB '[0-9][0-9]' THEN CAST(data->>'score' AS INTEGER) ELSE 0 END) FROM records WHERE kind='app_review' AND (expires_at IS NULL OR expires_at>now()) GROUP BY subject`)
 	if err != nil {
 		return nil, err
 	}
@@ -712,16 +713,25 @@ func (s *Store) RatingTotals(ctx context.Context) (map[string]RatingTotal, error
 }
 
 func (s *Store) DeleteRecord(ctx context.Context, kind, user, id string) (bool, error) {
-	t, err := s.Pool.Exec(ctx, `DELETE FROM records WHERE kind=$1 AND id=$3 AND user_id=$2::uuid`, kind, user, id)
+	t, err := s.Pool.Exec(ctx, `DELETE FROM records WHERE kind=?1 AND id=?3 AND user_id=?2`, kind, user, id)
 	return t.RowsAffected() > 0, err
 }
 
 func (s *Store) PurgeExpiredRecords(ctx context.Context) (int64, error) {
 	// Files of expired uploads are handed to the blob collector.
-	t, err := s.Pool.Exec(ctx, `WITH gone AS (DELETE FROM records WHERE expires_at < now() RETURNING data)
-		INSERT INTO records(id,kind,subject,status,data) SELECT DISTINCT 'release:'||(data->>'sha256'),'blob_release',data->>'sha256','',jsonb_build_object('path',data->>'path')
-		FROM gone WHERE data->>'sha256' <> '' AND data->>'path' <> '' ON CONFLICT DO NOTHING`)
-	return t.RowsAffected(), err
+	var n int64
+	err := database.InTx(ctx, s.Pool, func(tx *database.Tx) error {
+		now := time.Now()
+		t, err := tx.Exec(ctx, `INSERT INTO records(id,kind,subject,status,data) SELECT DISTINCT 'release:'||(data->>'sha256'),'blob_release',data->>'sha256','',json_object('path',data->>'path')
+			FROM records WHERE expires_at < ?1 AND data->>'sha256' <> '' AND data->>'path' <> '' ON CONFLICT DO NOTHING`, now)
+		if err != nil {
+			return err
+		}
+		n = t.RowsAffected()
+		_, err = tx.Exec(ctx, `DELETE FROM records WHERE expires_at < ?1`, now)
+		return err
+	})
+	return n, err
 }
 
 // ---------- device users ----------
@@ -738,12 +748,12 @@ func (s *Store) DeviceBySerial(ctx context.Context, serial string) (Device, erro
 }
 
 func (s *Store) AddDeviceUser(ctx context.Context, device, user, session string) error {
-	_, err := s.Pool.Exec(ctx, `INSERT INTO device_users(device_id,user_id,client_session_id) VALUES($1,$2::uuid,$3) ON CONFLICT (device_id,user_id) DO UPDATE SET client_session_id=EXCLUDED.client_session_id`, device, user, session)
+	_, err := s.Pool.Exec(ctx, `INSERT INTO device_users(device_id,user_id,client_session_id) VALUES(?1,?2,?3) ON CONFLICT (device_id,user_id) DO UPDATE SET client_session_id=EXCLUDED.client_session_id`, device, user, session)
 	return err
 }
 
 func (s *Store) RemoveDeviceUser(ctx context.Context, device, user string) error {
-	_, err := s.Pool.Exec(ctx, `DELETE FROM device_users WHERE device_id=$1 AND user_id=$2::uuid`, device, user)
+	_, err := s.Pool.Exec(ctx, `DELETE FROM device_users WHERE device_id=?1 AND user_id=?2`, device, user)
 	return err
 }
 
@@ -755,9 +765,9 @@ type DeviceUser struct {
 
 // DeviceUsers lists the owner first, then secondary users.
 func (s *Store) DeviceUsers(ctx context.Context, device string) ([]DeviceUser, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT u.id::text, u.email, u.username, u.display_name, u.oculus_id, u.password_hash, u.is_admin, u.disabled, u.created_at, d.user_id=u.id AS owner, COALESCE(du.client_session_id,'')
+	rows, err := s.Pool.Query(ctx, `SELECT u.id, u.email, u.username, u.display_name, u.oculus_id, u.password_hash, u.is_admin, u.disabled, u.created_at, d.user_id=u.id AS owner, COALESCE(du.client_session_id,'')
 		FROM devices d JOIN users u ON TRUE LEFT JOIN device_users du ON du.device_id=d.id AND du.user_id=u.id
-		WHERE d.id=$1 AND NOT u.disabled AND (u.id=d.user_id OR du.user_id IS NOT NULL) ORDER BY (d.user_id=u.id) DESC NULLS LAST, du.added_at`, device)
+		WHERE d.id=?1 AND NOT u.disabled AND (u.id=d.user_id OR du.user_id IS NOT NULL) ORDER BY (d.user_id=u.id) DESC NULLS LAST, du.added_at`, device)
 	if err != nil {
 		return nil, err
 	}
@@ -777,11 +787,11 @@ func (s *Store) DeviceUsers(ctx context.Context, device string) ([]DeviceUser, e
 
 func (s *Store) UserOnDevice(ctx context.Context, device, user string) (bool, error) {
 	var ok bool
-	err := s.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM devices WHERE id=$1 AND user_id=$2::uuid) OR EXISTS(SELECT 1 FROM device_users WHERE device_id=$1 AND user_id=$2::uuid)`, device, user).Scan(&ok)
+	err := s.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM devices WHERE id=?1 AND user_id=?2) OR EXISTS(SELECT 1 FROM device_users WHERE device_id=?1 AND user_id=?2)`, device, user).Scan(&ok)
 	return ok, err
 }
 
 func (s *Store) SetPartyJoinPolicy(ctx context.Context, party, policy string) error {
-	_, err := s.Pool.Exec(ctx, `UPDATE parties SET join_policy=$2 WHERE id=$1`, party, policy)
+	_, err := s.Pool.Exec(ctx, `UPDATE parties SET join_policy=?2 WHERE id=?1`, party, policy)
 	return err
 }

@@ -164,7 +164,7 @@ func (s *Server) handleDeviceRegister(w http.ResponseWriter, r *http.Request) {
 				DeviceID: deviceID, FingerprintSHA256: fp, Subject: leaf.Subject.CommonName, SerialHex: pki.SerialHex(leaf),
 				CertPEM: pemStr, CAFingerprint: pki.FingerprintSHA256(s.PKI.InterCert), ExpiresAt: leaf.NotAfter,
 			}
-			if err := s.Store.AddDeviceCertificate(r.Context(), rec); err != nil && !strings.Contains(err.Error(), "duplicate key") {
+			if err := s.Store.AddDeviceCertificate(r.Context(), rec); err != nil && !store.IsDuplicate(err) {
 				lastErr = err
 				continue
 			}
@@ -277,7 +277,7 @@ func (s *Server) handleDeviceLogin(w http.ResponseWriter, r *http.Request) {
 			DeviceID: dev.ID, FingerprintSHA256: fp, Subject: cert.Subject.CommonName, SerialHex: pki.SerialHex(cert),
 			CertPEM: req.DeviceCertificate, CAFingerprint: pki.FingerprintSHA256(s.PKI.InterCert), ExpiresAt: cert.NotAfter,
 		}
-		if err := s.Store.AddDeviceCertificate(r.Context(), rec); err != nil && !strings.Contains(err.Error(), "duplicate key") {
+		if err := s.Store.AddDeviceCertificate(r.Context(), rec); err != nil && !store.IsDuplicate(err) {
 			s.Log.Error("add login cert failed", "err", err)
 		}
 	}

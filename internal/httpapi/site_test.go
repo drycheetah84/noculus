@@ -242,7 +242,7 @@ func TestSiteStoreAndAdmin(t *testing.T) {
 	// Ratings show on cards and app pages alike.
 	for i, score := range []any{5, "2"} {
 		data, _ := json.Marshal(map[string]any{"score": score, "title": "Fun"})
-		if _, err := w.s.Store.Pool.Exec(ctx, `INSERT INTO records(id,kind,user_id,subject,status,data) SELECT 'review:test:'||$1,'app_review',id,$2,'',$3::jsonb FROM users ORDER BY id OFFSET $4 LIMIT 1`, strconv.Itoa(i), id, string(data), i); err != nil {
+		if _, err := w.s.Store.Pool.Exec(ctx, `INSERT INTO records(id,kind,user_id,subject,status,data) SELECT 'review:test:'||?1,'app_review',id,?2,'',?3 FROM users ORDER BY id LIMIT 1 OFFSET ?4`, strconv.Itoa(i), id, string(data), i); err != nil {
 			t.Fatal(err)
 		}
 	}

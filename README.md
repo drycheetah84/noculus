@@ -41,14 +41,14 @@ curl http://localhost:8080/healthz
 
 ### On a server without Docker
 
-`.github/workflows/deploy.yml` installs the server at `https://noculus.fluxless.net` on every push that changes it. `deploy/remote.sh` puts everything in `~/noculus` and runs it as three user services: `noculus-db`, `noculus` and `noculus-tunnel` (a Cloudflare tunnel of its own). If a new version does not start, the old one comes back. The admin token and the invite code are in `~/noculus/.env` on the server. `~/noculus/pki` holds the keys that sign every headset's certificate: **keep a copy of it**, there is no way to make them again.
+`.github/workflows/deploy.yml` installs the server at `https://noculus.fluxless.net` on every push that changes it. `deploy/remote.sh` puts everything in `~/noculus` and runs it as two user services: `noculus` and `noculus-tunnel` (a Cloudflare tunnel of its own). If a new version does not start, the old one comes back. The admin token and the invite code are in `~/noculus/.env` on the server. All data is in `~/noculus/data`: the database is the file `noculus.db`, uploads are in `blobstore`. `~/noculus/pki` holds the keys that sign every headset's certificate: **keep a copy of it**, there is no way to make them again.
 
 
 Build/run directly (Go 1.27+):
 
 ```bash
 go build ./cmd/meta-server
-./meta-server   # reads env vars; requires a reachable PostgreSQL
+./meta-server   # reads env vars; makes its database at data/noculus.db
 ```
 
 `GET /pki/root.pem` exposes the automatically generated private root CA. The root/intermediate private keys are stored in `META_PKI_DIR` (mode 0600, directory 0700) — keep that directory encrypted and backed up.
@@ -132,8 +132,8 @@ curl -sS https://api.example.com/admin/v1/unknown-operations \
 ```
 cmd/meta-server/          entrypoint, graceful shutdown
 internal/config/          env configuration
-internal/database/        pgx pool + embedded SQL migrations
-internal/store/           PostgreSQL data access (users, sessions, devices, certs, apps, binaries, entitlements, backups, OTA, telemetry)
+internal/database/        the SQLite file, its tables and how Go values are stored
+internal/store/           data access (users, sessions, devices, certs, apps, binaries, entitlements, backups, OTA, telemetry)
 internal/auth/            Argon2id password hashing, opaque session tokens
 internal/pki/             private root/intermediate CA, device cert issuance, CRL, challenge signature verification
 internal/blob/            content-addressed blob store
@@ -150,10 +150,12 @@ tools/firmware/           scripts that extract the React Native documents from t
 
 ```bash
 go vet ./...
-META_TEST_DATABASE_URL='postgres://postgres@localhost:5432/postgres?sslmode=disable' go test ./...
+go test ./...
 ```
 
-Without `META_TEST_DATABASE_URL` the tests that need PostgreSQL are skipped. Each of them makes its own database and drops it again.
+The tests need nothing installed. Each makes its own database file.
+
+To copy the database while the server runs, use `sqlite3 data/noculus.db ".backup copy.db"`: the newest changes can still be in `noculus.db-wal`.
 
 ## Protocol extraction provenance
 

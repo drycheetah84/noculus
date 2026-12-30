@@ -7,12 +7,10 @@ import (
 	"log/slog"
 	"net/http/httptest"
 	"net/url"
-	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/quest-private/meta-backend/internal/auth"
 	"github.com/quest-private/meta-backend/internal/database"
@@ -43,40 +41,13 @@ func TestCatalogCoverage(t *testing.T) {
 	t.Logf("%d operations: %v", len(s.catalog), n)
 }
 
-// testDB creates a throwaway database next to the one in
-// META_TEST_DATABASE_URL and drops it again; the named one is not touched.
-func testDB(t *testing.T) *pgxpool.Pool {
-	base := os.Getenv("META_TEST_DATABASE_URL")
-	if base == "" {
-		t.Skip("META_TEST_DATABASE_URL is not set")
-	}
-	ctx := context.Background()
-	admin, err := pgxpool.New(ctx, base)
+func testDB(t *testing.T) *database.DB {
+	db, err := database.Open(context.Background(), filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	name := fmt.Sprintf("meta_test_%d", time.Now().UnixNano())
-	if _, err := admin.Exec(ctx, "CREATE DATABASE "+name); err != nil {
-		t.Fatal(err)
-	}
-	u, err := url.Parse(base)
-	if err != nil {
-		t.Fatal(err)
-	}
-	u.Path = "/" + name
-	pool, err := database.Connect(ctx, u.String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		pool.Close()
-		_, _ = admin.Exec(ctx, "DROP DATABASE "+name+" WITH (FORCE)")
-		admin.Close()
-	})
-	if err := database.Migrate(ctx, pool); err != nil {
-		t.Fatal(err)
-	}
-	return pool
+	t.Cleanup(db.Close)
+	return db
 }
 
 type world struct {

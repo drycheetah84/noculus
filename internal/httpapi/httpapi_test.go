@@ -22,12 +22,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/quest-private/meta-backend/internal/auth"
 	"github.com/quest-private/meta-backend/internal/blob"
@@ -47,30 +45,12 @@ type world struct {
 	dev    store.Device
 }
 
-// newWorld uses a throwaway database next to META_TEST_DATABASE_URL.
 func newWorld(t *testing.T) *world {
-	base := os.Getenv("META_TEST_DATABASE_URL")
-	if base == "" {
-		t.Skip("META_TEST_DATABASE_URL is not set")
-	}
 	t.Parallel()
 	ctx := context.Background()
-	admin, err := pgxpool.New(ctx, base)
+	pool, err := database.Open(ctx, filepath.Join(t.TempDir(), "test.db"))
 	must(t, err)
-	name := fmt.Sprintf("meta_http_%d", time.Now().UnixNano())
-	_, err = admin.Exec(ctx, "CREATE DATABASE "+name)
-	must(t, err)
-	u, err := url.Parse(base)
-	must(t, err)
-	u.Path = "/" + name
-	pool, err := database.Connect(ctx, u.String())
-	must(t, err)
-	t.Cleanup(func() {
-		pool.Close()
-		_, _ = admin.Exec(ctx, "DROP DATABASE "+name+" WITH (FORCE)")
-		admin.Close()
-	})
-	must(t, database.Migrate(ctx, pool))
+	t.Cleanup(pool.Close)
 	st := &store.Store{Pool: pool}
 	ah := &auth.Service{Store: st, UserTTL: time.Hour}
 	bl, err := blob.New(t.TempDir())
@@ -550,7 +530,7 @@ func TestFallbackAndJanitor(t *testing.T) {
 	w.want(501, w.call("POST", "/vesta_begin_register_with_fbid_based_auth", w.ta, nil))
 
 	w.want(200, w.call("POST", "/xr_map_upload/m", w.ta, strings.NewReader("map"), "X-Entity-Length", "3", "Offset", "0"))
-	_, err := w.s.Store.Pool.Exec(ctx, `UPDATE records SET expires_at=now()-interval '1 minute' WHERE kind='upload'`)
+	_, err := w.s.Store.Pool.Exec(ctx, `UPDATE records SET expires_at=ago(60) WHERE kind='upload'`)
 	must(t, err)
 	w.s.clean(ctx)
 	must(t, w.s.Store.Pool.QueryRow(ctx, `SELECT count(*) FROM records WHERE kind='upload'`).Scan(&n))

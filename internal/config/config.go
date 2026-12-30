@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -11,7 +12,7 @@ import (
 
 type Config struct {
 	ListenAddr        string
-	DatabaseURL       string
+	DatabasePath      string
 	PublicBaseURL     string
 	AdminToken        string
 	DataDir           string
@@ -34,7 +35,7 @@ type Config struct {
 func Load() (Config, error) {
 	c := Config{
 		ListenAddr:        env("META_LISTEN_ADDR", ":8080"),
-		DatabaseURL:       os.Getenv("META_DATABASE_URL"),
+		DatabasePath:      env("META_DATABASE_PATH", filepath.Join(env("META_DATA_DIR", "./data"), "noculus.db")),
 		PublicBaseURL:     strings.TrimRight(env("META_PUBLIC_BASE_URL", "http://127.0.0.1:8080"), "/"),
 		AdminToken:        os.Getenv("META_ADMIN_TOKEN"),
 		DataDir:           env("META_DATA_DIR", "./data"),
@@ -51,9 +52,6 @@ func Load() (Config, error) {
 		OTAUpdateInterval: envInt64("META_OTA_UPDATE_INTERVAL_MINUTES", 1440),
 		OTARequireDevice:  env("META_OTA_REQUIRE_DEVICE_TOKEN", "true") == "true",
 		ClientIPHeader:    os.Getenv("META_CLIENT_IP_HEADER"),
-	}
-	if c.DatabaseURL == "" {
-		return c, errors.New("META_DATABASE_URL is required")
 	}
 	if c.AdminToken == "" {
 		return c, errors.New("META_ADMIN_TOKEN is required")

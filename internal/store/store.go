@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -11,16 +12,18 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/quest-private/meta-backend/internal/database"
 )
 
 var ErrNotFound = errors.New("not found")
 var ErrConflict = errors.New("conflict")
 
-type Store struct{ Pool *pgxpool.Pool }
+// IsDuplicate reports whether an insert failed because the row exists already.
+func IsDuplicate(err error) bool { return database.IsDuplicate(err) }
 
-func New(pool *pgxpool.Pool) *Store { return &Store{Pool: pool} }
+type Store struct{ Pool *database.DB }
+
+func New(pool *database.DB) *Store { return &Store{Pool: pool} }
 
 type User struct {
 	ID           string    `json:"id"`
@@ -192,12 +195,12 @@ func NewDeviceEntID() (string, error) { return randomNumericID(16) }
 
 // ---------- Users ----------
 
-const userCols = `id::text, email, username, display_name, oculus_id, password_hash, is_admin, disabled, created_at`
+const userCols = `id, email, username, display_name, oculus_id, password_hash, is_admin, disabled, created_at`
 
-func scanUser(row pgx.Row) (User, error) {
+func scanUser(row database.Row) (User, error) {
 	var u User
 	err := row.Scan(&u.ID, &u.Email, &u.Username, &u.DisplayName, &u.OculusID, &u.PasswordHash, &u.IsAdmin, &u.Disabled, &u.CreatedAt)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, sql.ErrNoRows) {
 		return u, ErrNotFound
 	}
 	return u, err
@@ -216,10 +219,10 @@ func (s *Store) CreateUser(ctx context.Context, email, username, displayName, pa
 		return User{}, err
 	}
 	row := s.Pool.QueryRow(ctx, `INSERT INTO users(email, username, display_name, oculus_id, password_hash, is_admin)
-		VALUES($1,$2,$3,$4,$5,$6) RETURNING `+userCols, email, username, displayName, oid, passwordHash, isAdmin)
+		VALUES(?1,?2,?3,?4,?5,?6) RETURNING `+userCols, email, username, displayName, oid, passwordHash, isAdmin)
 	u, err := scanUser(row)
 	if err != nil {
-		if strings.Contains(err.Error(), "duplicate key") {
+		if IsDuplicate(err) {
 			return User{}, ErrConflict
 		}
 		return User{}, err
@@ -228,22 +231,22 @@ func (s *Store) CreateUser(ctx context.Context, email, username, displayName, pa
 }
 
 func (s *Store) UserByEmail(ctx context.Context, email string) (User, error) {
-	return scanUser(s.Pool.QueryRow(ctx, `SELECT `+userCols+` FROM users WHERE lower(email)=lower($1)`, strings.TrimSpace(email)))
+	return scanUser(s.Pool.QueryRow(ctx, `SELECT `+userCols+` FROM users WHERE fold(email)=fold(?1)`, strings.TrimSpace(email)))
 }
 
 func (s *Store) UserByID(ctx context.Context, id string) (User, error) {
-	return scanUser(s.Pool.QueryRow(ctx, `SELECT `+userCols+` FROM users WHERE id=$1`, id))
+	return scanUser(s.Pool.QueryRow(ctx, `SELECT `+userCols+` FROM users WHERE id=?1`, id))
 }
 
 func (s *Store) UserByOculusID(ctx context.Context, oculusID string) (User, error) {
-	return scanUser(s.Pool.QueryRow(ctx, `SELECT `+userCols+` FROM users WHERE oculus_id=$1`, oculusID))
+	return scanUser(s.Pool.QueryRow(ctx, `SELECT `+userCols+` FROM users WHERE oculus_id=?1`, oculusID))
 }
 
 func (s *Store) ListUsers(ctx context.Context, limit int) ([]User, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
-	rows, err := s.Pool.Query(ctx, `SELECT `+userCols+` FROM users ORDER BY created_at DESC LIMIT $1`, limit)
+	rows, err := s.Pool.Query(ctx, `SELECT `+userCols+` FROM users ORDER BY created_at DESC LIMIT ?1`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -270,7 +273,7 @@ func (s *Store) CreateSession(ctx context.Context, tokenHash []byte, userID, dev
 	if deviceID != "" {
 		did = &deviceID
 	}
-	_, err := s.Pool.Exec(ctx, `INSERT INTO sessions(token_hash, user_id, kind, device_id, expires_at) VALUES($1,$2,$3,$4,$5)`,
+	_, err := s.Pool.Exec(ctx, `INSERT INTO sessions(token_hash, user_id, kind, device_id, expires_at) VALUES(?1,?2,?3,?4,?5)`,
 		tokenHash, uid, kind, did, expires)
 	return err
 }
@@ -285,32 +288,32 @@ type SessionInfo struct {
 
 func (s *Store) SessionByHash(ctx context.Context, tokenHash []byte) (SessionInfo, error) {
 	var si SessionInfo
-	err := s.Pool.QueryRow(ctx, `SELECT COALESCE(user_id::text,''), COALESCE(device_id,''), kind, app_id, expires_at
-		FROM sessions WHERE token_hash=$1 AND revoked_at IS NULL AND expires_at > now()`, tokenHash).Scan(&si.UserID, &si.DeviceID, &si.Kind, &si.AppID, &si.Expires)
-	if errors.Is(err, pgx.ErrNoRows) {
+	err := s.Pool.QueryRow(ctx, `SELECT COALESCE(user_id,''), COALESCE(device_id,''), kind, app_id, expires_at
+		FROM sessions WHERE token_hash=?1 AND revoked_at IS NULL AND expires_at > now()`, tokenHash).Scan(&si.UserID, &si.DeviceID, &si.Kind, &si.AppID, &si.Expires)
+	if errors.Is(err, sql.ErrNoRows) {
 		return si, ErrNotFound
 	}
 	if err != nil {
 		return si, err
 	}
-	_, _ = s.Pool.Exec(ctx, `UPDATE sessions SET last_used_at=now() WHERE token_hash=$1`, tokenHash)
+	_, _ = s.Pool.Exec(ctx, `UPDATE sessions SET last_used_at=now() WHERE token_hash=?1`, tokenHash)
 	return si, nil
 }
 
 func (s *Store) RevokeSession(ctx context.Context, tokenHash []byte) error {
-	_, err := s.Pool.Exec(ctx, `UPDATE sessions SET revoked_at=now() WHERE token_hash=$1`, tokenHash)
+	_, err := s.Pool.Exec(ctx, `UPDATE sessions SET revoked_at=now() WHERE token_hash=?1`, tokenHash)
 	return err
 }
 
 // ---------- Devices & certificates ----------
 
-const deviceCols = `id, COALESCE(user_id::text,''), model, serial, soc_serial, device_ent_id, status, metadata, registered_at, last_seen_at`
+const deviceCols = `id, COALESCE(user_id,''), model, serial, soc_serial, device_ent_id, status, metadata, registered_at, last_seen_at`
 
-func scanDevice(row pgx.Row) (Device, error) {
+func scanDevice(row database.Row) (Device, error) {
 	var d Device
 	var meta []byte
 	err := row.Scan(&d.ID, &d.UserID, &d.Model, &d.Serial, &d.SocSerial, &d.DeviceEntID, &d.Status, &meta, &d.RegisteredAt, &d.LastSeenAt)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, sql.ErrNoRows) {
 		return d, ErrNotFound
 	}
 	if len(meta) > 0 {
@@ -337,36 +340,36 @@ func (s *Store) CreateDevice(ctx context.Context, model, serial, socSerial strin
 		metadata = []byte("{}")
 	}
 	return scanDevice(s.Pool.QueryRow(ctx, `INSERT INTO devices(id, model, serial, soc_serial, device_ent_id, metadata)
-		VALUES($1,$2,$3,$4,$5,$6) RETURNING `+deviceCols, id, model, serial, socSerial, ent, metadata))
+		VALUES(?1,?2,?3,?4,?5,?6) RETURNING `+deviceCols, id, model, serial, socSerial, ent, string(metadata)))
 }
 
 func (s *Store) DeviceByID(ctx context.Context, id string) (Device, error) {
-	return scanDevice(s.Pool.QueryRow(ctx, `SELECT `+deviceCols+` FROM devices WHERE id=$1`, id))
+	return scanDevice(s.Pool.QueryRow(ctx, `SELECT `+deviceCols+` FROM devices WHERE id=?1`, id))
 }
 
 func (s *Store) DeviceByEntID(ctx context.Context, entID string) (Device, error) {
-	return scanDevice(s.Pool.QueryRow(ctx, `SELECT `+deviceCols+` FROM devices WHERE device_ent_id=$1`, entID))
+	return scanDevice(s.Pool.QueryRow(ctx, `SELECT `+deviceCols+` FROM devices WHERE device_ent_id=?1`, entID))
 }
 
 func (s *Store) TouchDevice(ctx context.Context, id string) error {
-	_, err := s.Pool.Exec(ctx, `UPDATE devices SET last_seen_at=now() WHERE id=$1`, id)
+	_, err := s.Pool.Exec(ctx, `UPDATE devices SET last_seen_at=now() WHERE id=?1`, id)
 	return err
 }
 
 func (s *Store) BindDeviceUser(ctx context.Context, deviceID, userID string) error {
-	_, err := s.Pool.Exec(ctx, `UPDATE devices SET user_id=$2 WHERE id=$1`, deviceID, userID)
+	_, err := s.Pool.Exec(ctx, `UPDATE devices SET user_id=?2 WHERE id=?1`, deviceID, userID)
 	return err
 }
 
 // ClaimDevice makes the user the owner unless somebody else is.
 func (s *Store) ClaimDevice(ctx context.Context, deviceID, userID string) (bool, error) {
-	tag, err := s.Pool.Exec(ctx, `UPDATE devices SET user_id=$2, last_seen_at=now() WHERE id=$1 AND (user_id IS NULL OR user_id=$2)`, deviceID, userID)
+	tag, err := s.Pool.Exec(ctx, `UPDATE devices SET user_id=?2, last_seen_at=now() WHERE id=?1 AND (user_id IS NULL OR user_id=?2)`, deviceID, userID)
 	return tag.RowsAffected() == 1, err
 }
 
 func (s *Store) AddDeviceCertificate(ctx context.Context, c DeviceCertificate) error {
 	_, err := s.Pool.Exec(ctx, `INSERT INTO device_certificates(device_id, fingerprint_sha256, subject, serial_hex, cert_pem, ca_fingerprint, expires_at)
-		VALUES($1,$2,$3,$4,$5,$6,$7)`, c.DeviceID, c.FingerprintSHA256, c.Subject, c.SerialHex, c.CertPEM, c.CAFingerprint, c.ExpiresAt)
+		VALUES(?1,?2,?3,?4,?5,?6,?7)`, c.DeviceID, c.FingerprintSHA256, c.Subject, c.SerialHex, c.CertPEM, c.CAFingerprint, c.ExpiresAt)
 	return err
 }
 
@@ -374,7 +377,7 @@ func (s *Store) ListDevicesBySerial(ctx context.Context, serial string, limit in
 	if limit <= 0 || limit > 100 {
 		limit = 10
 	}
-	rows, err := s.Pool.Query(ctx, `SELECT `+deviceCols+` FROM devices WHERE serial=$1 ORDER BY registered_at DESC LIMIT $2`, serial, limit)
+	rows, err := s.Pool.Query(ctx, `SELECT `+deviceCols+` FROM devices WHERE serial=?1 ORDER BY registered_at DESC LIMIT ?2`, serial, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -391,7 +394,7 @@ func (s *Store) ListDevicesBySerial(ctx context.Context, serial string, limit in
 }
 
 func (s *Store) UpdateDeviceSocSerial(ctx context.Context, deviceID, socSerial string) error {
-	_, err := s.Pool.Exec(ctx, `UPDATE devices SET soc_serial=$2 WHERE id=$1`, deviceID, socSerial)
+	_, err := s.Pool.Exec(ctx, `UPDATE devices SET soc_serial=?2 WHERE id=?1`, deviceID, socSerial)
 	return err
 }
 
@@ -408,7 +411,7 @@ func (s *Store) ListUnknownOperations(ctx context.Context, limit int) ([]Unknown
 	if limit <= 0 || limit > 1000 {
 		limit = 200
 	}
-	rows, err := s.Pool.Query(ctx, `SELECT id, doc_id, operation_name, app_hint, variables, occurred_at FROM unknown_graphql_operations ORDER BY id DESC LIMIT $1`, limit)
+	rows, err := s.Pool.Query(ctx, `SELECT id, doc_id, operation_name, app_hint, variables, occurred_at FROM unknown_graphql_operations ORDER BY id DESC LIMIT ?1`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -432,16 +435,16 @@ func (s *Store) ListUnknownOperations(ctx context.Context, limit int) ([]Unknown
 
 func (s *Store) CertificateByFingerprint(ctx context.Context, fp string) (DeviceCertificate, error) {
 	var c DeviceCertificate
-	err := s.Pool.QueryRow(ctx, `SELECT id::text, device_id, fingerprint_sha256, subject, serial_hex, cert_pem, expires_at, revoked_at, created_at
-		FROM device_certificates WHERE fingerprint_sha256=$1`, fp).Scan(&c.ID, &c.DeviceID, &c.FingerprintSHA256, &c.Subject, &c.SerialHex, &c.CertPEM, &c.ExpiresAt, &c.RevokedAt, &c.CreatedAt)
-	if errors.Is(err, pgx.ErrNoRows) {
+	err := s.Pool.QueryRow(ctx, `SELECT id, device_id, fingerprint_sha256, subject, serial_hex, cert_pem, expires_at, revoked_at, created_at
+		FROM device_certificates WHERE fingerprint_sha256=?1`, fp).Scan(&c.ID, &c.DeviceID, &c.FingerprintSHA256, &c.Subject, &c.SerialHex, &c.CertPEM, &c.ExpiresAt, &c.RevokedAt, &c.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
 		return c, ErrNotFound
 	}
 	return c, err
 }
 
 func (s *Store) RevokeDeviceCertificate(ctx context.Context, fingerprint string) error {
-	_, err := s.Pool.Exec(ctx, `UPDATE device_certificates SET revoked_at=now() WHERE fingerprint_sha256=$1`, fingerprint)
+	_, err := s.Pool.Exec(ctx, `UPDATE device_certificates SET revoked_at=now() WHERE fingerprint_sha256=?1`, fingerprint)
 	return err
 }
 
@@ -465,7 +468,7 @@ func (s *Store) RevokedCertificates(ctx context.Context) ([]DeviceCertificate, e
 // ---------- Device challenges ----------
 
 func (s *Store) CreateChallenge(ctx context.Context, challenge, fingerprint, serial string, expires time.Time) error {
-	_, err := s.Pool.Exec(ctx, `INSERT INTO device_challenges(challenge, fingerprint_sha256, device_serial, expires_at) VALUES($1,$2,$3,$4)`,
+	_, err := s.Pool.Exec(ctx, `INSERT INTO device_challenges(challenge, fingerprint_sha256, device_serial, expires_at) VALUES(?1,?2,?3,?4)`,
 		challenge, fingerprint, serial, expires)
 	return err
 }
@@ -473,9 +476,9 @@ func (s *Store) CreateChallenge(ctx context.Context, challenge, fingerprint, ser
 // ConsumeChallenge returns the challenge row only if it exists, is unused and unexpired. It marks it used atomically.
 func (s *Store) ConsumeChallenge(ctx context.Context, challenge string) (fingerprint, serial string, err error) {
 	err = s.Pool.QueryRow(ctx, `UPDATE device_challenges SET used_at=now()
-		WHERE challenge=$1 AND used_at IS NULL AND expires_at > now()
+		WHERE challenge=?1 AND used_at IS NULL AND expires_at > now()
 		RETURNING fingerprint_sha256, device_serial`, challenge).Scan(&fingerprint, &serial)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, sql.ErrNoRows) {
 		return "", "", ErrNotFound
 	}
 	return fingerprint, serial, err
@@ -485,11 +488,11 @@ func (s *Store) ConsumeChallenge(ctx context.Context, challenge string) (fingerp
 
 const appCols = `id, package_name, display_name, developer_name, description, category, icon_url, hero_url, version, version_code, latest_binary_id, published, metadata, created_at, updated_at`
 
-func scanApp(row pgx.Row) (App, error) {
+func scanApp(row database.Row) (App, error) {
 	var a App
 	var meta []byte
 	err := row.Scan(&a.ID, &a.PackageName, &a.DisplayName, &a.DeveloperName, &a.Description, &a.Category, &a.IconURL, &a.HeroURL, &a.Version, &a.VersionCode, &a.LatestBinaryID, &a.Published, &meta, &a.CreatedAt, &a.UpdatedAt)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, sql.ErrNoRows) {
 		return a, ErrNotFound
 	}
 	if len(meta) > 0 {
@@ -515,26 +518,26 @@ func (s *Store) CreateApp(ctx context.Context, a App) (App, error) {
 		a.Metadata = []byte("{}")
 	}
 	app, err := scanApp(s.Pool.QueryRow(ctx, `INSERT INTO apps(id, package_name, display_name, developer_name, description, category, icon_url, hero_url, version, version_code, published, metadata)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING `+appCols,
+		VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12) RETURNING `+appCols,
 		a.ID, a.PackageName, a.DisplayName, a.DeveloperName, a.Description, a.Category, a.IconURL, a.HeroURL, a.Version, a.VersionCode, a.Published, a.Metadata))
-	if err != nil && strings.Contains(err.Error(), "duplicate key") {
+	if err != nil && IsDuplicate(err) {
 		return App{}, ErrConflict
 	}
 	return app, err
 }
 
 func (s *Store) AppByID(ctx context.Context, id string) (App, error) {
-	return scanApp(s.Pool.QueryRow(ctx, `SELECT `+appCols+` FROM apps WHERE id=$1`, id))
+	return scanApp(s.Pool.QueryRow(ctx, `SELECT `+appCols+` FROM apps WHERE id=?1`, id))
 }
 
 func (s *Store) AppByPackage(ctx context.Context, pkg string) (App, error) {
-	return scanApp(s.Pool.QueryRow(ctx, `SELECT `+appCols+` FROM apps WHERE package_name=$1`, pkg))
+	return scanApp(s.Pool.QueryRow(ctx, `SELECT `+appCols+` FROM apps WHERE package_name=?1`, pkg))
 }
 
 // UpdateApp stores the descriptive fields; package name and version stay.
 func (s *Store) UpdateApp(ctx context.Context, a App) (App, error) {
-	return scanApp(s.Pool.QueryRow(ctx, `UPDATE apps SET display_name=$2, developer_name=$3, description=$4, category=$5, icon_url=$6, hero_url=$7, published=$8, metadata=$9
-		WHERE id=$1 RETURNING `+appCols, a.ID, a.DisplayName, a.DeveloperName, a.Description, a.Category, a.IconURL, a.HeroURL, a.Published, a.Metadata))
+	return scanApp(s.Pool.QueryRow(ctx, `UPDATE apps SET display_name=?2, developer_name=?3, description=?4, category=?5, icon_url=?6, hero_url=?7, published=?8, metadata=?9
+		WHERE id=?1 RETURNING `+appCols, a.ID, a.DisplayName, a.DeveloperName, a.Description, a.Category, a.IconURL, a.HeroURL, a.Published, a.Metadata))
 }
 
 func (s *Store) ListApps(ctx context.Context, onlyPublished bool) ([]App, error) {
@@ -542,7 +545,7 @@ func (s *Store) ListApps(ctx context.Context, onlyPublished bool) ([]App, error)
 	if onlyPublished {
 		q += ` WHERE published = TRUE`
 	}
-	q += ` ORDER BY display_name`
+	q += ` ORDER BY display_name COLLATE NOCASE`
 	rows, err := s.Pool.Query(ctx, q)
 	if err != nil {
 		return nil, err
@@ -560,16 +563,16 @@ func (s *Store) ListApps(ctx context.Context, onlyPublished bool) ([]App, error)
 }
 
 func (s *Store) SetAppBinary(ctx context.Context, appID, version string, versionCode int64, binaryID string) error {
-	_, err := s.Pool.Exec(ctx, `UPDATE apps SET version=$2, version_code=$3, latest_binary_id=$4, updated_at=now() WHERE id=$1`, appID, version, versionCode, binaryID)
+	_, err := s.Pool.Exec(ctx, `UPDATE apps SET version=?2, version_code=?3, latest_binary_id=?4, updated_at=now() WHERE id=?1`, appID, version, versionCode, binaryID)
 	return err
 }
 
 const binaryCols = `id, app_id, package_name, version, version_code, size, sha256, blob_path, created_at`
 
-func scanBinary(row pgx.Row) (Binary, error) {
+func scanBinary(row database.Row) (Binary, error) {
 	var b Binary
 	err := row.Scan(&b.ID, &b.AppID, &b.PackageName, &b.Version, &b.VersionCode, &b.Size, &b.SHA256, &b.BlobPath, &b.CreatedAt)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, sql.ErrNoRows) {
 		return b, ErrNotFound
 	}
 	return b, err
@@ -584,15 +587,15 @@ func (s *Store) CreateBinary(ctx context.Context, b Binary) (Binary, error) {
 		b.ID = id
 	}
 	return scanBinary(s.Pool.QueryRow(ctx, `INSERT INTO binaries(id, app_id, package_name, version, version_code, size, sha256, blob_path)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING `+binaryCols, b.ID, b.AppID, b.PackageName, b.Version, b.VersionCode, b.Size, b.SHA256, b.BlobPath))
+		VALUES(?1,?2,?3,?4,?5,?6,?7,?8) RETURNING `+binaryCols, b.ID, b.AppID, b.PackageName, b.Version, b.VersionCode, b.Size, b.SHA256, b.BlobPath))
 }
 
 func (s *Store) BinaryByID(ctx context.Context, id string) (Binary, error) {
-	return scanBinary(s.Pool.QueryRow(ctx, `SELECT `+binaryCols+` FROM binaries WHERE id=$1`, id))
+	return scanBinary(s.Pool.QueryRow(ctx, `SELECT `+binaryCols+` FROM binaries WHERE id=?1`, id))
 }
 
 func (s *Store) LatestBinary(ctx context.Context, appID string) (Binary, error) {
-	return scanBinary(s.Pool.QueryRow(ctx, `SELECT `+binaryCols+` FROM binaries WHERE app_id=$1 ORDER BY created_at DESC LIMIT 1`, appID))
+	return scanBinary(s.Pool.QueryRow(ctx, `SELECT `+binaryCols+` FROM binaries WHERE app_id=?1 ORDER BY created_at DESC LIMIT 1`, appID))
 }
 
 func (s *Store) CreateAsset(ctx context.Context, a AppAsset) (AppAsset, error) {
@@ -600,12 +603,12 @@ func (s *Store) CreateAsset(ctx context.Context, a AppAsset) (AppAsset, error) {
 		a.Kind = "asset"
 	}
 	err := s.Pool.QueryRow(ctx, `INSERT INTO app_assets(app_id, binary_id, kind, filename, size, sha256, blob_path)
-		VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id::text, created_at`, a.AppID, a.BinaryID, a.Kind, a.Filename, a.Size, a.SHA256, a.BlobPath).Scan(&a.ID, &a.CreatedAt)
+		VALUES(?1,?2,?3,?4,?5,?6,?7) RETURNING id, created_at`, a.AppID, a.BinaryID, a.Kind, a.Filename, a.Size, a.SHA256, a.BlobPath).Scan(&a.ID, &a.CreatedAt)
 	return a, err
 }
 
 func (s *Store) AssetsByBinary(ctx context.Context, binaryID string) ([]AppAsset, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT id::text, app_id, binary_id, kind, filename, size, sha256, blob_path, created_at FROM app_assets WHERE binary_id=$1 ORDER BY created_at`, binaryID)
+	rows, err := s.Pool.Query(ctx, `SELECT id, app_id, binary_id, kind, filename, size, sha256, blob_path, created_at FROM app_assets WHERE binary_id=?1 ORDER BY created_at`, binaryID)
 	if err != nil {
 		return nil, err
 	}
@@ -627,25 +630,25 @@ func (s *Store) GrantEntitlement(ctx context.Context, userID, appID, source stri
 	if source == "" {
 		source = "admin"
 	}
-	_, err := s.Pool.Exec(ctx, `INSERT INTO entitlements(user_id, app_id, source, active) VALUES($1,$2,$3,TRUE)
+	_, err := s.Pool.Exec(ctx, `INSERT INTO entitlements(user_id, app_id, source, active) VALUES(?1,?2,?3,TRUE)
 		ON CONFLICT (user_id, app_id) DO UPDATE SET active=TRUE, source=EXCLUDED.source, granted_at=now()`, userID, appID, source)
 	return err
 }
 
 func (s *Store) RevokeEntitlement(ctx context.Context, userID, appID string) error {
-	_, err := s.Pool.Exec(ctx, `UPDATE entitlements SET active=FALSE WHERE user_id=$1 AND app_id=$2`, userID, appID)
+	_, err := s.Pool.Exec(ctx, `UPDATE entitlements SET active=FALSE WHERE user_id=?1 AND app_id=?2`, userID, appID)
 	return err
 }
 
 func (s *Store) TouchEntitlement(ctx context.Context, userID, appID string) error {
-	_, err := s.Pool.Exec(ctx, `UPDATE entitlements SET last_used_at=now() WHERE user_id=$1 AND app_id=$2`, userID, appID)
+	_, err := s.Pool.Exec(ctx, `UPDATE entitlements SET last_used_at=now() WHERE user_id=?1 AND app_id=?2`, userID, appID)
 	return err
 }
 
 func (s *Store) ListEntitlements(ctx context.Context, userID string) ([]Entitlement, error) {
 	rows, err := s.Pool.Query(ctx, `SELECT e.app_id, e.source, e.active, e.granted_at, e.last_used_at, `+
 		`a.id, a.package_name, a.display_name, a.developer_name, a.description, a.category, a.icon_url, a.hero_url, a.version, a.version_code, a.latest_binary_id, a.published, a.metadata, a.created_at, a.updated_at
-		FROM entitlements e JOIN apps a ON a.id=e.app_id WHERE e.user_id=$1 AND e.active=TRUE ORDER BY e.granted_at DESC`, userID)
+		FROM entitlements e JOIN apps a ON a.id=e.app_id WHERE e.user_id=?1 AND e.active=TRUE ORDER BY e.granted_at DESC`, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -678,19 +681,19 @@ func (s *Store) ListEntitlements(ctx context.Context, userID string) ([]Entitlem
 
 func (s *Store) UserHasEntitlement(ctx context.Context, userID, appID string) (bool, error) {
 	var ok bool
-	err := s.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM entitlements WHERE user_id=$1 AND app_id=$2 AND active=TRUE)`, userID, appID).Scan(&ok)
+	err := s.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM entitlements WHERE user_id=?1 AND app_id=?2 AND active=TRUE)`, userID, appID).Scan(&ok)
 	return ok, err
 }
 
 // ---------- Cloud backups ----------
 
-const backupCols = `id::text, user_id::text, app_id, size, sha256, blob_path, metadata, created_at, updated_at`
+const backupCols = `id, user_id, app_id, size, sha256, blob_path, metadata, created_at, updated_at`
 
-func scanBackup(row pgx.Row) (CloudBackup, error) {
+func scanBackup(row database.Row) (CloudBackup, error) {
 	var b CloudBackup
 	var meta []byte
 	err := row.Scan(&b.ID, &b.UserID, &b.AppID, &b.Size, &b.SHA256, &b.BlobPath, &meta, &b.CreatedAt, &b.UpdatedAt)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, sql.ErrNoRows) {
 		return b, ErrNotFound
 	}
 	if len(meta) > 0 {
@@ -706,19 +709,19 @@ func (s *Store) CreateBackup(ctx context.Context, b CloudBackup) (CloudBackup, e
 		b.Metadata = []byte("{}")
 	}
 	return scanBackup(s.Pool.QueryRow(ctx, `INSERT INTO cloud_backups(user_id, app_id, size, sha256, blob_path, metadata)
-		VALUES($1,$2,$3,$4,$5,$6) RETURNING `+backupCols, b.UserID, b.AppID, b.Size, b.SHA256, b.BlobPath, b.Metadata))
+		VALUES(?1,?2,?3,?4,?5,?6) RETURNING `+backupCols, b.UserID, b.AppID, b.Size, b.SHA256, b.BlobPath, b.Metadata))
 }
 
 func (s *Store) UpdateBackup(ctx context.Context, userID, id string, size int64, sha, blobPath string, metadata []byte) (CloudBackup, error) {
 	if len(metadata) == 0 || !json.Valid(metadata) {
 		metadata = []byte("{}")
 	}
-	return scanBackup(s.Pool.QueryRow(ctx, `UPDATE cloud_backups SET size=$3, sha256=$4, blob_path=$5, metadata=$6, updated_at=now()
-		WHERE id=$1 AND user_id=$2 RETURNING `+backupCols, id, userID, size, sha, blobPath, metadata))
+	return scanBackup(s.Pool.QueryRow(ctx, `UPDATE cloud_backups SET size=?3, sha256=?4, blob_path=?5, metadata=?6, updated_at=now()
+		WHERE id=?1 AND user_id=?2 RETURNING `+backupCols, id, userID, size, sha, blobPath, string(metadata)))
 }
 
 func (s *Store) ListBackups(ctx context.Context, userID string) ([]CloudBackup, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT `+backupCols+` FROM cloud_backups WHERE user_id=$1 ORDER BY updated_at DESC`, userID)
+	rows, err := s.Pool.Query(ctx, `SELECT `+backupCols+` FROM cloud_backups WHERE user_id=?1 ORDER BY updated_at DESC`, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -735,11 +738,11 @@ func (s *Store) ListBackups(ctx context.Context, userID string) ([]CloudBackup, 
 }
 
 func (s *Store) BackupByID(ctx context.Context, userID, id string) (CloudBackup, error) {
-	return scanBackup(s.Pool.QueryRow(ctx, `SELECT `+backupCols+` FROM cloud_backups WHERE id=$1 AND user_id=$2`, id, userID))
+	return scanBackup(s.Pool.QueryRow(ctx, `SELECT `+backupCols+` FROM cloud_backups WHERE id=?1 AND user_id=?2`, id, userID))
 }
 
 func (s *Store) DeleteBackup(ctx context.Context, userID, id string) error {
-	ct, err := s.Pool.Exec(ctx, `DELETE FROM cloud_backups WHERE id=$1 AND user_id=$2`, id, userID)
+	ct, err := s.Pool.Exec(ctx, `DELETE FROM cloud_backups WHERE id=?1 AND user_id=?2`, id, userID)
 	if err != nil {
 		return err
 	}
@@ -768,15 +771,15 @@ func (s *Store) ListChannels(ctx context.Context) ([]OTAChannel, error) {
 	return out, rows.Err()
 }
 
-const otaCols = `id::text, channel, version, build_fingerprint, payload_path, payload_size, payload_sha256, properties_path, rollback_index, published, created_at,
+const otaCols = `id, channel, version, build_fingerprint, payload_path, payload_size, payload_sha256, properties_path, rollback_index, published, created_at,
 	device_type, target_version, base_version, payload_offset, payload_bytes, payload_headers, install_type, file_checksum, release_tag, build_display_name, semantic_version, release_notes`
 
-func scanOTA(row pgx.Row) (OTARelease, error) {
+func scanOTA(row database.Row) (OTARelease, error) {
 	var r OTARelease
 	var headers []byte
 	err := row.Scan(&r.ID, &r.Channel, &r.Version, &r.BuildFingerprint, &r.PayloadPath, &r.PayloadSize, &r.PayloadSHA256, &r.PropertiesPath, &r.RollbackIndex, &r.Published, &r.CreatedAt,
 		&r.DeviceType, &r.TargetVersion, &r.BaseVersion, &r.PayloadOffset, &r.PayloadBytes, &headers, &r.InstallType, &r.FileChecksum, &r.ReleaseTag, &r.BuildDisplayName, &r.SemanticVersion, &r.ReleaseNotes)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, sql.ErrNoRows) {
 		return r, ErrNotFound
 	}
 	if err != nil {
@@ -792,7 +795,7 @@ func scanOTA(row pgx.Row) (OTARelease, error) {
 }
 
 func (s *Store) EnsureChannel(ctx context.Context, name, description string) error {
-	_, err := s.Pool.Exec(ctx, `INSERT INTO ota_channels(name, description) VALUES($1,$2)
+	_, err := s.Pool.Exec(ctx, `INSERT INTO ota_channels(name, description) VALUES(?1,?2)
 		ON CONFLICT (name) DO UPDATE SET description = CASE WHEN EXCLUDED.description <> '' THEN EXCLUDED.description ELSE ota_channels.description END`, name, description)
 	return err
 }
@@ -813,9 +816,9 @@ func (s *Store) CreateOTARelease(ctx context.Context, r OTARelease) (OTARelease,
 	}
 	return scanOTA(s.Pool.QueryRow(ctx, `INSERT INTO ota_releases(channel, version, build_fingerprint, payload_path, payload_size, payload_sha256, properties_path, rollback_index, published,
 			device_type, target_version, base_version, payload_offset, payload_bytes, payload_headers, install_type, file_checksum, release_tag, build_display_name, semantic_version, release_notes)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21) RETURNING `+otaCols,
+		VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21) RETURNING `+otaCols,
 		r.Channel, r.Version, r.BuildFingerprint, r.PayloadPath, r.PayloadSize, r.PayloadSHA256, r.PropertiesPath, r.RollbackIndex, r.Published,
-		r.DeviceType, r.TargetVersion, r.BaseVersion, r.PayloadOffset, r.PayloadBytes, headers, r.InstallType, r.FileChecksum, r.ReleaseTag, r.BuildDisplayName, r.SemanticVersion, r.ReleaseNotes))
+		r.DeviceType, r.TargetVersion, r.BaseVersion, r.PayloadOffset, r.PayloadBytes, string(headers), r.InstallType, r.FileChecksum, r.ReleaseTag, r.BuildDisplayName, r.SemanticVersion, r.ReleaseNotes))
 }
 
 func (s *Store) LatestOTARelease(ctx context.Context, channel string) (OTARelease, error) {
@@ -823,18 +826,18 @@ func (s *Store) LatestOTARelease(ctx context.Context, channel string) (OTAReleas
 		channel = "stable"
 	}
 	return scanOTA(s.Pool.QueryRow(ctx, `SELECT `+otaCols+`
-		FROM ota_releases WHERE channel=$1 AND published=TRUE ORDER BY target_version DESC, rollback_index DESC, created_at DESC LIMIT 1`, channel))
+		FROM ota_releases WHERE channel=?1 AND published=TRUE ORDER BY target_version DESC, rollback_index DESC, created_at DESC LIMIT 1`, channel))
 }
 
 func (s *Store) OTAReleaseByID(ctx context.Context, id string) (OTARelease, error) {
-	return scanOTA(s.Pool.QueryRow(ctx, `SELECT `+otaCols+` FROM ota_releases WHERE id::text=$1`, id))
+	return scanOTA(s.Pool.QueryRow(ctx, `SELECT `+otaCols+` FROM ota_releases WHERE id=?1`, id))
 }
 
 // ListOTAReleases returns releases newest target first. An empty channel lists
 // every channel.
 func (s *Store) ListOTAReleases(ctx context.Context, channel string, onlyPublished bool) ([]OTARelease, error) {
 	rows, err := s.Pool.Query(ctx, `SELECT `+otaCols+` FROM ota_releases
-		WHERE ($1='' OR channel=$1) AND (NOT $2 OR published) ORDER BY target_version DESC, created_at DESC LIMIT 1000`, channel, onlyPublished)
+		WHERE (?1='' OR channel=?1) AND (NOT ?2 OR published) ORDER BY target_version DESC, created_at DESC LIMIT 1000`, channel, onlyPublished)
 	if err != nil {
 		return nil, err
 	}
@@ -851,7 +854,7 @@ func (s *Store) ListOTAReleases(ctx context.Context, channel string, onlyPublish
 }
 
 func (s *Store) SetOTAReleasePublished(ctx context.Context, id string, published bool) error {
-	ct, err := s.Pool.Exec(ctx, `UPDATE ota_releases SET published=$2 WHERE id::text=$1`, id, published)
+	ct, err := s.Pool.Exec(ctx, `UPDATE ota_releases SET published=?2 WHERE id=?1`, id, published)
 	if err != nil {
 		return err
 	}
@@ -862,7 +865,7 @@ func (s *Store) SetOTAReleasePublished(ctx context.Context, id string, published
 }
 
 func (s *Store) DeleteOTARelease(ctx context.Context, id string) error {
-	ct, err := s.Pool.Exec(ctx, `DELETE FROM ota_releases WHERE id::text=$1`, id)
+	ct, err := s.Pool.Exec(ctx, `DELETE FROM ota_releases WHERE id=?1`, id)
 	if err != nil {
 		return err
 	}
@@ -875,15 +878,15 @@ func (s *Store) DeleteOTARelease(ctx context.Context, id string) error {
 // DeviceOTAChannel returns the release channel a device is assigned to.
 func (s *Store) DeviceOTAChannel(ctx context.Context, deviceID string) (string, error) {
 	var ch string
-	err := s.Pool.QueryRow(ctx, `SELECT ota_channel FROM devices WHERE id=$1`, deviceID).Scan(&ch)
-	if errors.Is(err, pgx.ErrNoRows) {
+	err := s.Pool.QueryRow(ctx, `SELECT ota_channel FROM devices WHERE id=?1`, deviceID).Scan(&ch)
+	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrNotFound
 	}
 	return ch, err
 }
 
 func (s *Store) SetDeviceOTAChannel(ctx context.Context, deviceID, channel string) error {
-	ct, err := s.Pool.Exec(ctx, `UPDATE devices SET ota_channel=$2 WHERE id=$1`, deviceID, channel)
+	ct, err := s.Pool.Exec(ctx, `UPDATE devices SET ota_channel=?2 WHERE id=?1`, deviceID, channel)
 	if err != nil {
 		return err
 	}
@@ -899,7 +902,7 @@ func (s *Store) InsertTelemetry(ctx context.Context, source, eventName string, p
 	if len(payload) == 0 || !json.Valid(payload) {
 		payload = []byte("{}")
 	}
-	_, err := s.Pool.Exec(ctx, `INSERT INTO telemetry_events(source, event_name, payload) VALUES($1,$2,$3)`, source, eventName, payload)
+	_, err := s.Pool.Exec(ctx, `INSERT INTO telemetry_events(source, event_name, payload) VALUES(?1,?2,?3)`, source, eventName, string(payload))
 	return err
 }
 
@@ -907,7 +910,7 @@ func (s *Store) InsertUnknownOperation(ctx context.Context, docID, opName, appHi
 	if len(vars) == 0 || !json.Valid(vars) {
 		vars = []byte("{}")
 	}
-	_, err := s.Pool.Exec(ctx, `INSERT INTO unknown_graphql_operations(doc_id, operation_name, app_hint, variables) VALUES($1,$2,$3,$4)`, docID, opName, appHint, vars)
+	_, err := s.Pool.Exec(ctx, `INSERT INTO unknown_graphql_operations(doc_id, operation_name, app_hint, variables) VALUES(?1,?2,?3,?4)`, docID, opName, appHint, string(vars))
 	return err
 }
 
@@ -921,7 +924,7 @@ func (s *Store) Audit(ctx context.Context, actor, action, subject string, detail
 	if len(detail) == 0 || !json.Valid(detail) {
 		detail = []byte("{}")
 	}
-	_, _ = s.Pool.Exec(ctx, `INSERT INTO audit_log(actor, action, subject, detail) VALUES($1,$2,$3,$4)`, actor, action, subject, detail)
+	_, _ = s.Pool.Exec(ctx, `INSERT INTO audit_log(actor, action, subject, detail) VALUES(?1,?2,?3,?4)`, actor, action, subject, string(detail))
 }
 
 func (s *Store) FeatureFlags(ctx context.Context) (map[string]json.RawMessage, error) {
@@ -946,6 +949,6 @@ func (s *Store) SetFeatureFlag(ctx context.Context, name string, value []byte) e
 	if len(value) == 0 || !json.Valid(value) {
 		return fmt.Errorf("flag value must be valid json")
 	}
-	_, err := s.Pool.Exec(ctx, `INSERT INTO feature_flags(name, value) VALUES($1,$2) ON CONFLICT (name) DO UPDATE SET value=EXCLUDED.value, updated_at=now()`, name, value)
+	_, err := s.Pool.Exec(ctx, `INSERT INTO feature_flags(name, value) VALUES(?1,?2) ON CONFLICT (name) DO UPDATE SET value=EXCLUDED.value, updated_at=now()`, name, string(value))
 	return err
 }
