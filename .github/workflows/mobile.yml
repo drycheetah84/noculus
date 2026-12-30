@@ -11,6 +11,10 @@ permissions:
 env:
   EXPO_NO_TELEMETRY: '1'
 
+concurrency:
+  group: mobile-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -50,28 +54,35 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      # The APK is only built again if something in the app changed.
+      - uses: actions/cache/restore@v4
+        id: apk
+        with:
+          path: noculus.apk
+          key: apk-${{ hashFiles('mobile/**', '!mobile/test/**') }}
       - uses: actions/setup-node@v4
+        if: steps.apk.outputs.cache-hit != 'true'
         with: { node-version: 22, cache: npm, cache-dependency-path: mobile/package-lock.json }
       - uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: 17, cache: gradle, cache-dependency-path: mobile/package-lock.json }
-      - run: npm ci && npx expo prebuild --platform android --no-install
+        with: { distribution: temurin, java-version: 17 }
+      - name: Build
+        if: steps.apk.outputs.cache-hit != 'true'
         working-directory: mobile
-      - run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a,x86_64
-        working-directory: mobile/android
-      - run: cp mobile/android/app/build/outputs/apk/release/app-release.apk noculus.apk
+        run: |
+          npm ci
+          npx expo prebuild --platform android --no-install
+          cd android
+          ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a,x86_64
+          cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/noculus.apk"
       - uses: actions/upload-artifact@v4
         with: { name: noculus-android, path: noculus.apk, if-no-files-found: error }
+      - uses: actions/cache/save@v4
+        if: steps.apk.outputs.cache-hit != 'true'
+        with:
+          path: noculus.apk
+          key: ${{ steps.apk.outputs.cache-primary-key }}
       - name: Start it in an emulator
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
-          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
-          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
-          image='system-images;android-34;google_apis;x86_64'
-          yes | sdkmanager --install emulator "$image" > /dev/null
-          echo no | avdmanager create avd -n phone -k "$image" -d pixel_6
-          emulator -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emulator.log 2>&1 &
-          timeout 300 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
-          bash mobile/test/emulator.sh noculus.apk
+        run: bash mobile/test/start-emulator.sh && bash mobile/test/emulator.sh noculus.apk
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: android-screens, path: screens, if-no-files-found: ignore }
