@@ -396,3 +396,28 @@ func (s *Server) handleHeadsetCodeStatus(w http.ResponseWriter, r *http.Request)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"status": c.Status, "device": c.Data["device"]})
 }
+
+// ---------- signing a headset in over Bluetooth ----------
+
+// handleHeadsetTokens makes the two sessions the phone app hands to a headset
+// (META_SET_ACCESS_TOKEN_COMBINED). They are separate from the phone's own, so
+// signing out on one side doesn't sign out the other.
+func (s *Server) handleHeadsetTokens(w http.ResponseWriter, r *http.Request) {
+	p := s.authed(w, r, true)
+	if p == nil {
+		return
+	}
+	ctx := r.Context()
+	meta, err := s.Auth.IssueUserToken(ctx, p.User.ID, "", "user", s.Cfg.SessionTTL)
+	var horizon string
+	if err == nil {
+		horizon, err = s.Auth.IssueUserToken(ctx, p.User.ID, "", "user", s.Cfg.SessionTTL)
+	}
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	s.Store.Audit(ctx, p.User.ID, "user.headset_tokens", p.User.ID, nil)
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusCreated, map[string]any{"user_id": p.User.OculusID, "meta_access_token": meta, "horizon_access_token": horizon})
+}

@@ -3,12 +3,21 @@ package httpapi
 import (
 	"bytes"
 	"context"
+	"crypto"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"io"
 	"net/url"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/quest-private/meta-backend/internal/pki"
 )
 
 func errCode(r reply) float64 {
@@ -233,5 +242,83 @@ func TestHeadsetScansPhoneCode(t *testing.T) {
 	}
 	if v := verify(dt, in); v["token"] != nil {
 		t.Fatal("token after a wrong number")
+	}
+}
+
+// The phone app hands these sessions to a headset over Bluetooth.
+func TestHeadsetTokens(t *testing.T) {
+	w := newWorld(t)
+	if r := w.call("POST", "/api/v1/me/headset-tokens", "", map[string]any{}); r.code != 401 {
+		t.Fatalf("anonymous: %d", r.code)
+	}
+	r := w.call("POST", "/api/v1/me/headset-tokens", w.ta, map[string]any{})
+	meta, horizon := r.str("meta_access_token"), r.str("horizon_access_token")
+	if r.code != 201 || r.str("user_id") != w.a.OculusID || meta == "" || horizon == "" || meta == horizon || meta == w.ta {
+		t.Fatalf("tokens: %d %s", r.code, r.raw)
+	}
+	for _, tok := range []string{meta, horizon} {
+		p, err := w.s.Auth.Resolve(context.Background(), tok)
+		must(t, err)
+		if p.User == nil || p.User.ID != w.a.ID || p.DeviceID != "" {
+			t.Fatalf("principal: %+v", p)
+		}
+	}
+	// Signing the phone out leaves the headset signed in.
+	w.call("POST", "/api/v1/auth/logout", w.ta, map[string]any{})
+	if r := w.call("GET", "/api/v1/me", meta, nil); r.code != 200 {
+		t.Fatalf("headset session after the phone signed out: %d", r.code)
+	}
+	// A token held by a headset can't make more tokens.
+	dt, err := w.s.Auth.CreateDeviceSession(context.Background(), w.dev.ID, time.Hour)
+	must(t, err)
+	if r := w.call("POST", "/api/v1/me/headset-tokens", dt, map[string]any{}); r.code/100 == 2 {
+		t.Fatal("a device session got user tokens")
+	}
+}
+
+func TestProvisioningLeavesPairingCertificateAlone(t *testing.T) {
+	w := newWorld(t)
+	authority, err := pki.LoadOrCreate(t.TempDir())
+	must(t, err)
+	w.s.PKI = authority
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	must(t, err)
+	der, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
+	must(t, err)
+	pub := string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}))
+	unsigned := func(claims map[string]any) string {
+		b, _ := json.Marshal(claims)
+		return base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"none"}`)) + "." + base64.RawURLEncoding.EncodeToString(b) + "."
+	}
+	claimsOf := func(jwt string) map[string]any {
+		t.Helper()
+		d, err := pki.DecodeJWT(jwt)
+		must(t, err)
+		return d.Claims
+	}
+	for _, skip := range []bool{true, false} {
+		r := w.call("POST", "/remote_provisioning_registration_request", "", map[string]any{
+			"access_token":                       w.ta,
+			"registration_challenge_request_pkg": unsigned(map[string]any{"serial": "S1", "product": "eureka", "registration_nonce": "n"}),
+		})
+		if r.code != 200 {
+			t.Fatalf("challenge: %d %s", r.code, r.raw)
+		}
+		challenge, _ := claimsOf(r.str("registration_challenge_pkg"))["registration_challenge"].(string)
+		sum := sha256.Sum256([]byte(challenge))
+		sig, err := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, sum[:])
+		must(t, err)
+		r = w.call("POST", "/remote_provisioning_register", "", map[string]any{
+			"access_token": w.ta, "skip_pairing_cert": skip,
+			"registration_pkg": unsigned(map[string]any{
+				"serial": "S1", "product": "eureka", "challenge": challenge, "challenge_sig": base64.RawURLEncoding.EncodeToString(sig),
+				"device_identity_pubkey": pub, "pairing_identity_pubkey": pub, "bcc_chain": "x", "cbor_receipt": "x", "cbor_receipt_sig": "x",
+			}),
+		})
+		c := claimsOf(r.str("device_identity_cert_pkg"))
+		_, pairing := c["pairing_identity_cert"]
+		if c["device_identity_cert"] == nil || pairing == skip {
+			t.Fatalf("skip %v: %d %s", skip, r.code, r.raw)
+		}
 	}
 }

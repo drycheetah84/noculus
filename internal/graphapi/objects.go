@@ -2,7 +2,7 @@ package graphapi
 
 import (
 	"crypto/rand"
-	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"net/url"
 	"strings"
@@ -550,7 +550,9 @@ func (x *exec) selfFields(u store.User, st map[string]any, o Obj) {
 }
 
 // deviceSecret is a stable random per-user secret. UserServer2 mixes it into
-// the key that protects the user's local storage, so it must never change.
+// the key that protects the user's local storage, so it must never change. The
+// companion service reads it as hex: a phone proves with it that it belongs to
+// the headset's owner.
 func (x *exec) deviceSecret(u store.User) any {
 	if s := stateString(x.stateOf(u.ID), "device_secret", ""); s != "" {
 		return s
@@ -560,7 +562,7 @@ func (x *exec) deviceSecret(u store.User) any {
 		x.fail(err)
 		return nil
 	}
-	s := base64.StdEncoding.EncodeToString(b)
+	s := hex.EncodeToString(b)
 	got, err := x.s.Store.InitUserState(x.ctx, u.ID, "device_secret", s)
 	x.fail(err)
 	return got

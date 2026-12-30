@@ -1,0 +1,34 @@
+{
+  "expo": {
+    "name": "Noculus",
+    "slug": "noculus",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "platforms": ["android", "ios", "web"],
+    "android": {
+      "package": "net.noculus.phone",
+      "versionCode": 1,
+      "allowBackup": false,
+      "adaptiveIcon": { "foregroundImage": "./assets/icon-front.png", "backgroundColor": "#ffffff" }
+    },
+    "ios": {
+      "bundleIdentifier": "net.noculus.phone",
+      "buildNumber": "1",
+      "supportsTablet": false,
+      "infoPlist": {
+        "NSAppTransportSecurity": { "NSAllowsLocalNetworking": true },
+        "NSLocalNetworkUsageDescription": "Noculus talks to a server in your own network if you enter one."
+      },
+      "config": { "usesNonExemptEncryption": false }
+    },
+    "plugins": [
+      ["expo-splash-screen", { "image": "./assets/icon-front.png", "imageWidth": 160, "backgroundColor": "#ffffff" }],
+      ["expo-font", { "fonts": ["./assets/Figtree-Regular.ttf", "./assets/Figtree-Medium.ttf", "./assets/Figtree-SemiBold.ttf"] }],
+      "expo-secure-store",
+      ["react-native-ble-plx", { "isBackgroundEnabled": false, "neverForLocation": true, "bluetoothAlwaysPermission": "Noculus sets up your headset over Bluetooth." }],
+      ["expo-build-properties", { "android": { "usesCleartextTraffic": true } }]
+    ]
+  }
+}

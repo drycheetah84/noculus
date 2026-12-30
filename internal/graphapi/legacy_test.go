@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -75,8 +76,8 @@ func TestLegacyQueries(t *testing.T) {
 	w.same(out, "me.id", w.a.OculusID)
 	w.same(out, "me.blocked_users", map[string]any{"count": 0, "nodes": []any{}})
 	w.same(out, "me.payment_account.digital_orders", map[string]any{"nodes": []any{}})
-	if s, _ := at(out, "me.device_secret").(string); s == "" {
-		t.Fatal("no device secret")
+	if s, _ := at(out, "me.device_secret").(string); !regexp.MustCompile("^[0-9a-f]{64}$").MatchString(s) {
+		t.Fatal("device secret isn't hex:", s)
 	}
 	out = w.legacy(w.ta, `viewer() { user { alias, friends { count }, is_pin_set }, privacy_audience_options.privacy_concept(FRIENDS) as privacy_friends { edges { is_currently_selected, node { base_state } } } }`, nil)
 	w.same(out, "viewer.user", map[string]any{"alias": "alice", "friends": map[string]any{"count": 1}, "is_pin_set": false})

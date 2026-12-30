@@ -1,0 +1,102 @@
+name: Phone app
+
+on:
+  push:
+    paths: ['mobile/**', '.github/workflows/mobile.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  EXPO_NO_TELEMETRY: '1'
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_HOST_AUTH_METHOD: trust }
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 2s --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: mobile/package-lock.json }
+      - run: npm ci
+        working-directory: mobile
+      - run: npm run typecheck
+        working-directory: mobile
+      - name: Tests, against a real server
+        env:
+          META_DATABASE_URL: postgres://postgres@127.0.0.1:5432/postgres?sslmode=disable
+          META_ADMIN_TOKEN: only-for-this-test-run-000000000000
+          META_LISTEN_ADDR: 127.0.0.1:8080
+          META_DATA_DIR: /tmp/noculus/data
+          META_PKI_DIR: /tmp/noculus/pki
+          NOCULUS_TEST_SERVER: http://127.0.0.1:8080
+        run: |
+          go build -o /tmp/meta-server ./cmd/meta-server
+          /tmp/meta-server > /tmp/server.log 2>&1 &
+          curl -s --retry 30 --retry-delay 1 --retry-all-errors --fail http://127.0.0.1:8080/readyz
+          npm --prefix mobile test || { tail -50 /tmp/server.log; exit 1; }
+
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: mobile/package-lock.json }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17, cache: gradle }
+      - run: npm ci && npx expo prebuild --platform android --no-install
+        working-directory: mobile
+      - run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a,x86_64
+        working-directory: mobile/android
+      - run: cp mobile/android/app/build/outputs/apk/release/app-release.apk noculus.apk
+      - uses: actions/upload-artifact@v4
+        with: { name: noculus-android, path: noculus.apk, if-no-files-found: error }
+      - name: Start it in an emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          image='system-images;android-34;google_apis;x86_64'
+          yes | sdkmanager --install emulator "$image" > /dev/null
+          echo no | avdmanager create avd -n phone -k "$image" -d pixel_6
+          emulator -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emulator.log 2>&1 &
+          timeout 300 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
+          bash mobile/test/emulator.sh noculus.apk
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: android-screens, path: screens, if-no-files-found: ignore }
+
+  # Minutes on a Mac count tenfold in a private repository, so this only runs
+  # when it is asked for: by hand, or with [ios] in the commit message.
+  ios:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[ios]')
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: mobile/package-lock.json }
+      - run: npm ci && npx expo prebuild --platform ios --no-install
+        working-directory: mobile
+      - run: pod install
+        working-directory: mobile/ios
+      - name: Build without a signature
+        working-directory: mobile/ios
+        run: |
+          set -o pipefail
+          xcodebuild -workspace Noculus.xcworkspace -scheme Noculus -configuration Release -sdk iphoneos \
+            -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO | tee build.log | grep -E 'error:|warning: unre|BUILD' || { tail -80 build.log; exit 1; }
+          mkdir Payload && cp -R build/Build/Products/Release-iphoneos/Noculus.app Payload/
+          zip -qry "$GITHUB_WORKSPACE/noculus-unsigned.ipa" Payload
+      - uses: actions/upload-artifact@v4
+        with: { name: noculus-ios-unsigned, path: noculus-unsigned.ipa, if-no-files-found: error }

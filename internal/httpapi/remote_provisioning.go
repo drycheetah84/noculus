@@ -185,6 +185,8 @@ type remoteRegisterRequest struct {
 	RegistrationPkg string `json:"registration_pkg"`
 	DrkCert         string `json:"drk_cert"`
 	UserAccessToken string `json:"user_access_token"`
+	// Sent by the phone app, which leaves the controllers' certificate alone.
+	SkipPairingCert bool `json:"skip_pairing_cert"`
 }
 
 func (s *Server) handleRemoteProvisioningRegister(w http.ResponseWriter, r *http.Request) {
@@ -298,7 +300,7 @@ func (s *Server) handleRemoteProvisioningRegister(w http.ResponseWriter, r *http
 		"exp":                  now.Add(48 * time.Hour).Unix(),
 	}
 
-	if pairingPEM := jwt.ClaimString("pairing_identity_pubkey"); strings.TrimSpace(pairingPEM) != "" {
+	if pairingPEM := jwt.ClaimString("pairing_identity_pubkey"); strings.TrimSpace(pairingPEM) != "" && !req.SkipPairingCert {
 		if ppub, err := parseDevicePublicKey(pairingPEM); err == nil {
 			_, pcert, err := s.PKI.IssueDeviceCertFromPublicKey(ppub, pkix.Name{
 				CommonName:   serial + "-pairing",

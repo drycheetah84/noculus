@@ -44,6 +44,7 @@ func (s *Server) deviceServiceRoutes(mux *http.ServeMux) {
 		mux.HandleFunc("POST /auth/"+p, handleNoWorkSSO)
 	}
 	mux.HandleFunc("POST /api/v1/me/headset-codes", s.handleHeadsetCode)
+	mux.HandleFunc("POST /api/v1/me/headset-tokens", s.handleHeadsetTokens)
 	mux.HandleFunc("GET /api/v1/me/headset-codes/{code}", s.handleHeadsetCodeStatus)
 	mux.HandleFunc("POST /api/v1/me/headset-codes/{code}", s.handleHeadsetCodeStatus)
 

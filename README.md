@@ -56,6 +56,10 @@ To run it, sign in, open `/manage` and enter `META_ADMIN_TOKEN` once; your accou
 
 The page and its files are in `internal/httpapi/site/` and are built into the binary; there is no build step. Its session cookie can't be read by scripts and only counts together with a header that other websites can't send. The store pages follow the layout of Meta's web store, under the Noculus name and logo. The typeface is Figtree, icons are Lucide; see `licenses.txt`.
 
+## Phone app
+
+`mobile/` is an Android and iOS app that sets a headset up over Bluetooth in place of Meta's: Wi-Fi, device certificate and account. It hasn't been tried on a real headset yet, and the last two need a system built for your server. See [docs/PHONE_APP.md](docs/PHONE_APP.md).
+
 ## Admin examples
 
 ```bash
@@ -115,7 +119,8 @@ curl -sS https://api.example.com/admin/v1/unknown-operations \
 ### Signing a headset in
 
 - The headset shows a code; the user opens `https://<server>/device` on any browser, signs in and types it.
-- Or a companion app calls `POST /api/v1/me/headset-codes` and shows the result as a QR code. The headset then shows six digits, which the app sends to `POST /api/v1/me/headset-codes/{code}` as `confirmation_code`.
+- The phone app does it over Bluetooth with two sessions from `POST /api/v1/me/headset-tokens`.
+- Or an app calls `POST /api/v1/me/headset-codes` and shows the result as a QR code. The headset then shows six digits, which the app sends to `POST /api/v1/me/headset-codes/{code}` as `confirmation_code`.
 
 ## Repository layout
 
