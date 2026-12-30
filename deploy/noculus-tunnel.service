@@ -1,0 +1,12 @@
+[Unit]
+Description=Noculus Cloudflare tunnel
+Wants=noculus.service
+After=noculus.service
+
+[Service]
+ExecStart=%h/noculus/bin/cloudflared tunnel --no-autoupdate --config %h/noculus/tunnel.yml run
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

@@ -93,7 +93,6 @@ export class Server {
       access_token: this.token,
       registration_pkg: pkg,
       drk_cert: drkCert,
-      skip_pairing_cert: true,
     });
     return r.device_identity_cert_pkg;
   }

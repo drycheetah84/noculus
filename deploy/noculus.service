@@ -1,0 +1,15 @@
+[Unit]
+Description=Noculus server
+Requires=noculus-db.service
+After=noculus-db.service
+
+[Service]
+WorkingDirectory=%h/noculus
+EnvironmentFile=%h/noculus/.env
+ExecStart=%h/noculus/bin/meta-server
+Restart=always
+RestartSec=3
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

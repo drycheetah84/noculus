@@ -1,6 +1,0 @@
-# Only reachable from the server itself until there is a domain with HTTPS in
-# front. Docker's published ports ignore ufw, so the address matters here.
-services:
-  meta-server:
-    ports: !override
-      - "127.0.0.1:8080:8080"

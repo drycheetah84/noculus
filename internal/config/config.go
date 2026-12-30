@@ -28,6 +28,7 @@ type Config struct {
 	MaxOTAUploadBytes int64
 	OTAUpdateInterval int64
 	OTARequireDevice  bool
+	ClientIPHeader    string
 }
 
 func Load() (Config, error) {
@@ -49,6 +50,7 @@ func Load() (Config, error) {
 		MaxOTAUploadBytes: envInt64("META_MAX_OTA_UPLOAD_BYTES", 16<<30),
 		OTAUpdateInterval: envInt64("META_OTA_UPDATE_INTERVAL_MINUTES", 1440),
 		OTARequireDevice:  env("META_OTA_REQUIRE_DEVICE_TOKEN", "true") == "true",
+		ClientIPHeader:    os.Getenv("META_CLIENT_IP_HEADER"),
 	}
 	if c.DatabaseURL == "" {
 		return c, errors.New("META_DATABASE_URL is required")

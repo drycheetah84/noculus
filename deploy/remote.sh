@@ -1,52 +1,87 @@
 #!/bin/bash
-# Runs on the server in the folder of a freshly copied release.
-# "check" only looks; "deploy" builds and starts Noculus.
+# Installs or updates Noculus from the bundle in this folder. Runs on the server
+# as an ordinary user and touches nothing outside ~/noculus, the three
+# noculus*.service files and one Cloudflare tunnel called noculus.
 set -euo pipefail
+umask 077
+name=noculus.fluxless.net
+port=18180
+new=$(cd "$(dirname "$0")" && pwd)
 base="$HOME/noculus"
+units="$HOME/.config/systemd/user"
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+mkdir -p "$base/bin" "$base/run" "$base/data" "$base/pki" "$units"
+cd "$base"
 
-docker=(docker)
-if command -v docker > /dev/null && ! docker info > /dev/null 2>&1; then docker=(sudo -n docker); fi
-
-if [ "$1" = check ]; then
-  head -3 /etc/os-release
-  echo "cpus: $(nproc)"
-  free -h
-  df -h /
-  "${docker[@]}" --version || echo 'no docker'
-  "${docker[@]}" compose version || echo 'no docker compose'
-  sudo -n true 2> /dev/null && echo 'sudo works without a password' || echo 'sudo needs a password'
-  ss -tln
-  echo '--- tools'
-  id
-  loginctl show-user "$USER" -p Linger 2> /dev/null || true
-  systemctl --user is-system-running 2>&1 || true
-  for t in cloudflared psql postgres tmux screen node go curl openssl; do printf '%s: ' "$t"; command -v "$t" || echo no; done
-  ls /usr/lib/postgresql 2> /dev/null || echo 'no postgres'
-  echo '--- tunnels (tokens hidden)'
-  hide() { sed -E 's/(--token(=| +))[^ ]+/\1HIDDEN/g; s/eyJ[A-Za-z0-9_=-]+/HIDDEN/g'; }
-  ps -eo user:16,args | grep '[c]loudflared' | hide | cut -c1-220 || true
-  ls ~/.cloudflared 2> /dev/null || echo 'no ~/.cloudflared'
-  systemctl list-units --type=service --state=running --no-legend 2> /dev/null | grep -i cloudflared | hide || true
-  systemctl --user list-units --type=service --state=running --no-legend --plain 2> /dev/null | awk '{print $1}' || true
-  exit
-fi
-
-"${docker[@]}" compose version > /dev/null || { echo 'Docker with the compose plugin is missing on the server.'; exit 1; }
-if [ ! -f "$base/.env" ]; then
-  if ss -tln | grep -qE ':8080\s'; then echo 'Something else already uses port 8080.'; exit 1; fi
-  umask 077
+if [ ! -f .env ]; then
+  if ss -tln | grep -qE ":$port\s"; then echo "Port $port is already in use."; exit 1; fi
   {
-    echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)"
+    echo "META_LISTEN_ADDR=127.0.0.1:$port"
+    echo "META_PUBLIC_BASE_URL=https://$name"
+    echo "META_DATABASE_URL=\"postgres:///noculus?host=$base/run&user=$(id -un)\""
+    echo "META_DATA_DIR=$base/data"
+    echo "META_PKI_DIR=$base/pki"
+    echo 'META_CLIENT_IP_HEADER=CF-Connecting-IP'
     echo "META_ADMIN_TOKEN=$(openssl rand -hex 32)"
     echo "META_REGISTRATION_CODE=$(openssl rand -hex 6)"
-    echo 'META_PUBLIC_BASE_URL=http://127.0.0.1:8080'
-  } > "$base/.env"
-  echo "Made new secrets in $base/.env"
+  } > .env
+  echo 'Made the settings and secrets in ~/noculus/.env'
 fi
-"${docker[@]}" compose -p noculus --env-file "$base/.env" -f docker-compose.yml -f deploy/docker-compose.server.yml up --build -d
-for _ in $(seq 30); do
-  if curl -fs http://127.0.0.1:8080/readyz > /dev/null; then echo 'Noculus is up.'; exit; fi
-  sleep 2
-done
-"${docker[@]}" compose -p noculus --env-file "$base/.env" -f docker-compose.yml -f deploy/docker-compose.server.yml logs --tail 50 meta-server
-exit 1
+
+pg=$(basename "$new"/pg-*)
+[ -d "$pg" ] || mv "$new/$pg" "$pg"
+ln -sfn "$pg" pg
+if [ ! -d db ]; then
+  rm -rf db.new
+  pg/bin/initdb -D db.new -U "$(id -un)" -E UTF8 --locale=C.UTF-8 --auth=peer > /dev/null
+  printf "listen_addresses = ''\nunix_socket_directories = '%s'\nunix_socket_permissions = 0700\n" "$base/run" >> db.new/postgresql.conf
+  echo 'CREATE DATABASE noculus;' | pg/bin/postgres --single -D db.new postgres > /dev/null
+  mv db.new db
+  echo 'Made the database.'
+fi
+
+[ -f bin/meta-server ] && cp bin/meta-server bin/meta-server.old
+mv "$new/meta-server" bin/meta-server.new
+mv bin/meta-server.new bin/meta-server
+cp "$new"/noculus*.service "$units/"
+systemctl --user daemon-reload
+systemctl --user enable --now noculus-db.service noculus.service 2> /dev/null
+systemctl --user restart noculus.service
+healthy() { for _ in $(seq 30); do curl -fs "http://127.0.0.1:$port/readyz" > /dev/null && return; sleep 1; done; return 1; }
+if ! healthy; then
+  journalctl --user -u noculus.service -u noculus-db.service -n 40 --no-pager || true
+  if [ -f bin/meta-server.old ]; then
+    echo 'The new version does not start, so the old one is back.'
+    mv bin/meta-server.old bin/meta-server
+    systemctl --user restart noculus.service
+  fi
+  exit 1
+fi
+echo "Noculus runs on 127.0.0.1:$port"
+
+if [ ! -f tunnel.yml ]; then
+  cp "$HOME/fluxless-site/bin/cloudflared" bin/cloudflared
+  [ -f tunnel.json ] || bin/cloudflared tunnel --credentials-file "$base/tunnel.json" create noculus
+  id=$(sed -E 's/.*"TunnelID":"([^"]+)".*/\1/' tunnel.json)
+  # Refuses a name that exists already. Without rights to the zone, cloudflared
+  # would add the name below another domain, so look at what it says it made.
+  dns=$(bin/cloudflared tunnel route dns "$id" "$name" 2>&1) || { echo "$dns"; exit 1; }
+  echo "$dns"
+  if ! grep -qE "(^|[^.a-z0-9-])noculus\.fluxless\.net([^.a-z0-9-]|\.?$)" <<< "$dns"; then
+    echo "The name was made in the wrong domain. Remove it in Cloudflare."; exit 1
+  fi
+  cat > tunnel.yml.new <<Y
+tunnel: $id
+credentials-file: $base/tunnel.json
+ingress:
+  - hostname: $name
+    path: ^/metrics
+    service: http_status:404
+  - hostname: $name
+    service: http://127.0.0.1:$port
+  - service: http_status:404
+Y
+  mv tunnel.yml.new tunnel.yml
+fi
+systemctl --user enable --now noculus-tunnel.service 2> /dev/null
+systemctl --user is-active noculus-db noculus noculus-tunnel

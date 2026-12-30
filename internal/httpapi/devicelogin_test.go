@@ -4,14 +4,19 @@ import (
 	"bytes"
 	"context"
 	"crypto"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"io"
+	"math/big"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -276,16 +281,23 @@ func TestHeadsetTokens(t *testing.T) {
 	}
 }
 
-func TestProvisioningLeavesPairingCertificateAlone(t *testing.T) {
+func TestProvisioningAndHeadsetLogin(t *testing.T) {
 	w := newWorld(t)
 	authority, err := pki.LoadOrCreate(t.TempDir())
 	must(t, err)
 	w.s.PKI = authority
+	w.s.Cfg.DeviceSessionTTL = time.Hour
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	must(t, err)
 	der, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
 	must(t, err)
 	pub := string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}))
+	sign := func(text string) []byte {
+		sum := sha256.Sum256([]byte(text))
+		sig, err := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, sum[:])
+		must(t, err)
+		return sig
+	}
 	unsigned := func(claims map[string]any) string {
 		b, _ := json.Marshal(claims)
 		return base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"none"}`)) + "." + base64.RawURLEncoding.EncodeToString(b) + "."
@@ -296,29 +308,95 @@ func TestProvisioningLeavesPairingCertificateAlone(t *testing.T) {
 		must(t, err)
 		return d.Claims
 	}
-	for _, skip := range []bool{true, false} {
+	register := func(token, serial string) reply {
+		t.Helper()
 		r := w.call("POST", "/remote_provisioning_registration_request", "", map[string]any{
-			"access_token":                       w.ta,
-			"registration_challenge_request_pkg": unsigned(map[string]any{"serial": "S1", "product": "eureka", "registration_nonce": "n"}),
+			"registration_challenge_request_pkg": unsigned(map[string]any{"serial": serial, "product": "eureka", "registration_nonce": "n"}),
 		})
-		if r.code != 200 {
-			t.Fatalf("challenge: %d %s", r.code, r.raw)
-		}
 		challenge, _ := claimsOf(r.str("registration_challenge_pkg"))["registration_challenge"].(string)
-		sum := sha256.Sum256([]byte(challenge))
-		sig, err := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, sum[:])
-		must(t, err)
-		r = w.call("POST", "/remote_provisioning_register", "", map[string]any{
-			"access_token": w.ta, "skip_pairing_cert": skip,
+		return w.call("POST", "/remote_provisioning_register", "", map[string]any{
+			"access_token": token,
 			"registration_pkg": unsigned(map[string]any{
-				"serial": "S1", "product": "eureka", "challenge": challenge, "challenge_sig": base64.RawURLEncoding.EncodeToString(sig),
+				"serial": serial, "product": "eureka", "challenge": challenge, "challenge_sig": base64.RawURLEncoding.EncodeToString(sign(challenge)),
 				"device_identity_pubkey": pub, "pairing_identity_pubkey": pub, "bcc_chain": "x", "cbor_receipt": "x", "cbor_receipt_sig": "x",
 			}),
 		})
-		c := claimsOf(r.str("device_identity_cert_pkg"))
-		_, pairing := c["pairing_identity_cert"]
-		if c["device_identity_cert"] == nil || pairing == skip {
-			t.Fatalf("skip %v: %d %s", skip, r.code, r.raw)
+	}
+	ctx := context.Background()
+	appToken, err := w.s.Auth.IssueAppToken(ctx, w.a.ID, "", "app", w.app.ID, time.Hour)
+	must(t, err)
+	for _, tok := range []string{"", "made up", appToken} {
+		if r := register(tok, "S1"); r.code != 401 {
+			t.Fatalf("register with token %q: %d %s", tok, r.code, r.raw)
+		}
+	}
+	r := register(w.ta, "S1")
+	c := claimsOf(r.str("device_identity_cert_pkg"))
+	certPEM, _ := c["device_identity_cert"].(string)
+	if _, pairing := c["pairing_identity_cert"]; certPEM == "" || pairing {
+		t.Fatalf("register: %d %v", r.code, c)
+	}
+	if r := register(w.tb, "S1"); r.code != 403 {
+		t.Fatalf("another user registered the headset: %d", r.code)
+	}
+	if r := register(w.ta, "S1"); r.code != 200 {
+		t.Fatalf("the owner registers again: %d %s", r.code, r.raw)
+	}
+
+	login := func(certPEM, token, entID string) reply {
+		t.Helper()
+		ch := w.call("POST", "/login_request", "", map[string]any{"device_certificate": certPEM}).str("challenge")
+		mac := hmac.New(sha256.New, []byte("DEVICE_AUTH")) // as the headset signs it
+		mac.Write([]byte(ch))
+		return w.call("POST", "/login", "", map[string]any{
+			"access_token": token, "device_certificate": certPEM, "challenge": ch, "existing_device_ent_id": entID,
+			"signed_challenge": base64.StdEncoding.EncodeToString(sign(string(mac.Sum(nil)))),
+		})
+	}
+	// Signed in with B's session and the id of A's other headset, it stays A's S1.
+	r = login(certPEM, w.tb, w.dev.DeviceEntID)
+	if r.code != 200 {
+		t.Fatalf("headset sign-in: %d %s", r.code, r.raw)
+	}
+	p, err := w.s.Auth.Resolve(ctx, r.str("access_token"))
+	must(t, err)
+	d, err := w.s.Store.DeviceByID(ctx, p.DeviceID)
+	must(t, err)
+	if d.Serial != "S1" || d.UserID != w.a.ID {
+		t.Fatalf("signed in as %+v", d)
+	}
+	// The headset can renew its own certificate but not another one's.
+	if r := register(r.str("access_token"), "S1"); r.code != 200 {
+		t.Fatalf("renewal: %d %s", r.code, r.raw)
+	}
+	if r := register(r.str("access_token"), "SERIAL1"); r.code != 401 {
+		t.Fatalf("certificate for another headset: %d", r.code)
+	}
+
+	// A certificate that somebody made for a known serial number.
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "S1"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour)}
+	forged, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	must(t, err)
+	if r := login(string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: forged})), "", ""); r.code != 401 {
+		t.Fatalf("forged certificate: %d %s", r.code, r.raw)
+	}
+}
+
+func TestClientAddressBehindProxy(t *testing.T) {
+	s := newWorld(t).s
+	s.Cfg.ClientIPHeader = "CF-Connecting-IP"
+	for _, c := range [][3]string{
+		{"127.0.0.1:5", "203.0.113.7", "203.0.113.7"},
+		{"127.0.0.1:5", "nonsense", "127.0.0.1"},
+		{"198.51.100.1:5", "203.0.113.7", "198.51.100.1"},
+	} {
+		var got string
+		r := httptest.NewRequest("GET", "/", nil)
+		r.RemoteAddr = c[0]
+		r.Header.Set("CF-Connecting-IP", c[1])
+		s.middleware(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { got = clientIP(r) })).ServeHTTP(httptest.NewRecorder(), r)
+		if got != c[2] {
+			t.Errorf("%v: %s", c, got)
 		}
 	}
 }

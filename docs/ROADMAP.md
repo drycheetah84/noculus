@@ -14,7 +14,8 @@ The server answers every call that was found in the system apps of firmware 5314
 - [x] Store, app pages, accounts, library, headsets with remote install, app management for administrators
 - [ ] Developer dashboard: developer accounts that own apps, release channels, achievements and leaderboards, statistics
 - [ ] Friends, parties and photos; writing reviews; account settings; people management
-- [ ] Before the server is reachable by others: `/login` and remote provisioning must verify who a headset is (its serial number alone is enough today)
+- [x] Headset sign-in needs a certificate from this server; certificates need a signed-in owner
+- [ ] Verify the factory key (DRK) of a headset. Until then somebody with an account could register a serial number before its owner does
 
 ## OTA build pipeline
 - [~] `tools/ota/build_image.py`: makes a verified one-line test image (see `BUILD_IMAGE.md`); `build_ram_boot.py`: a test image for `fastboot boot`. Next: try the RAM image on a headset, then patch server addresses, trust keys and app signatures

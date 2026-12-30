@@ -1,11 +1,11 @@
 name: Deploy
 
-# Needs the repository secret SERVER_PASSWORD; does nothing without it.
-# deploy/mode says what happens: "check" only looks at the server, "deploy" installs.
+# Installs the server over SSH. Needs the repository secret SERVER_PASSWORD and
+# does nothing without it.
 on:
   push:
     branches: [main, claude/inspiring-keller-mqqhoy]
-    paths: ['cmd/**', 'internal/**', 'go.*', 'Dockerfile', 'docker-compose.yml', 'deploy/**', '.github/workflows/deploy.yml']
+    paths: ['cmd/**', 'internal/**', 'go.*', 'deploy/**', '.github/workflows/deploy.yml']
   workflow_dispatch:
 
 permissions:
@@ -24,6 +24,9 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod }
+      - run: bash deploy/bundle.sh "$RUNNER_TEMP/bundle"
       - name: Deploy over SSH
         env:
           SSHPASS: ${{ secrets.SERVER_PASSWORD }}
@@ -37,8 +40,12 @@ jobs:
           fi
           command -v sshpass > /dev/null || { sudo apt-get update -q; sudo apt-get install -qy sshpass; }
           remote() { sshpass -e ssh -o UserKnownHostsFile=deploy/known_hosts -o StrictHostKeyChecking=yes -o PubkeyAuthentication=no "$LOGIN@$SERVER" "$@"; }
-          mode=$(cat deploy/mode)
-          case "$mode" in check | deploy) ;; *) echo "unknown mode $mode"; exit 1 ;; esac
-          if [ "$mode" = check ]; then remote 'bash -s check' < deploy/remote.sh; exit; fi
-          git archive HEAD cmd internal go.mod go.sum Dockerfile docker-compose.yml deploy |
-            remote 'set -e; mkdir -p ~/noculus/release.new; tar -x -C ~/noculus/release.new; rm -rf ~/noculus/release.old; [ ! -d ~/noculus/release ] || mv ~/noculus/release ~/noculus/release.old; mv ~/noculus/release.new ~/noculus/release; cd ~/noculus/release; bash deploy/remote.sh deploy'
+          tar -cz -C "$RUNNER_TEMP/bundle" . |
+            remote 'set -e; umask 077; new=$(mktemp -d); trap "rm -rf $new" EXIT; tar -xz -C "$new"; bash "$new/remote.sh"'
+      - name: Ask it from outside
+        run: |
+          for _ in $(seq 20); do
+            curl -sS --max-time 10 https://noculus.fluxless.net/readyz && exit
+            sleep 5
+          done
+          exit 1

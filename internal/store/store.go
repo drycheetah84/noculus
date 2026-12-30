@@ -358,6 +358,12 @@ func (s *Store) BindDeviceUser(ctx context.Context, deviceID, userID string) err
 	return err
 }
 
+// ClaimDevice makes the user the owner unless somebody else is.
+func (s *Store) ClaimDevice(ctx context.Context, deviceID, userID string) (bool, error) {
+	tag, err := s.Pool.Exec(ctx, `UPDATE devices SET user_id=$2, last_seen_at=now() WHERE id=$1 AND (user_id IS NULL OR user_id=$2)`, deviceID, userID)
+	return tag.RowsAffected() == 1, err
+}
+
 func (s *Store) AddDeviceCertificate(ctx context.Context, c DeviceCertificate) error {
 	_, err := s.Pool.Exec(ctx, `INSERT INTO device_certificates(device_id, fingerprint_sha256, subject, serial_hex, cert_pem, ca_fingerprint, expires_at)
 		VALUES($1,$2,$3,$4,$5,$6,$7)`, c.DeviceID, c.FingerprintSHA256, c.Subject, c.SerialHex, c.CertPEM, c.CAFingerprint, c.ExpiresAt)

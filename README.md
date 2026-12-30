@@ -39,6 +39,11 @@ docker compose --env-file .env up --build -d
 curl http://localhost:8080/healthz
 ```
 
+### On a server without Docker
+
+`.github/workflows/deploy.yml` installs the server at `https://noculus.fluxless.net` on every push that changes it. `deploy/remote.sh` puts everything in `~/noculus` and runs it as three user services: `noculus-db`, `noculus` and `noculus-tunnel` (a Cloudflare tunnel of its own). If a new version does not start, the old one comes back. The admin token and the invite code are in `~/noculus/.env` on the server. `~/noculus/pki` holds the keys that sign every headset's certificate: **keep a copy of it**, there is no way to make them again.
+
+
 Build/run directly (Go 1.27+):
 
 ```bash

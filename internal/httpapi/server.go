@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -171,6 +172,15 @@ func requestID() string {
 
 func (s *Server) middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Behind a proxy on this machine every visitor has the same address,
+		// and the limits on password guesses would hit all of them at once.
+		if h := s.Cfg.ClientIPHeader; h != "" {
+			if peer := net.ParseIP(clientIP(r)); peer != nil && peer.IsLoopback() {
+				if ip := net.ParseIP(strings.TrimSpace(r.Header.Get(h))); ip != nil {
+					r.RemoteAddr = net.JoinHostPort(ip.String(), "0")
+				}
+			}
+		}
 		ctx := r.Context()
 		limit := 5 * time.Minute
 		if longTransfer(r.URL.Path) {

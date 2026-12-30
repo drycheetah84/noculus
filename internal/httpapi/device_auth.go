@@ -2,7 +2,10 @@ package httpapi
 
 import (
 	"crypto"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -58,10 +61,10 @@ func (s *Server) issueChallenge(r *http.Request, fingerprint, serial string) (st
 
 func (s *Server) handleOTARequestChallenge(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		AccessToken         string `json:"access_token"`
-		DeviceAccessToken   string `json:"device_access_token"`
-		TargetDeviceSerial  string `json:"target_device_serial"`
-		OTAProtocolVersion  int    `json:"ota_protocol_version"`
+		AccessToken        string `json:"access_token"`
+		DeviceAccessToken  string `json:"device_access_token"`
+		TargetDeviceSerial string `json:"target_device_serial"`
+		OTAProtocolVersion int    `json:"ota_protocol_version"`
 	}
 	if err := decodeJSONBody(r, &req, 1<<20); err != nil {
 		writeAPIError(w, http.StatusBadRequest, "bad request: "+err.Error(), "OAuthException", 400)
@@ -217,6 +220,12 @@ func (s *Server) handleDeviceLogin(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, "invalid device_certificate", "OAuthException", 400)
 		return
 	}
+	// The headset is whoever its certificate names, so it must come from this
+	// server. A certificate from Meta's factory proves nothing here.
+	if _, err := s.PKI.VerifyChains([]*x509.Certificate{cert}); err != nil {
+		writeAPIError(w, http.StatusUnauthorized, "device_certificate was not issued by this server", "OAuthException", 190)
+		return
+	}
 	fp := pki.FingerprintSHA256(cert)
 	challengeFP, _, err := s.Store.ConsumeChallenge(r.Context(), req.Challenge)
 	if err != nil {
@@ -232,7 +241,11 @@ func (s *Server) handleDeviceLogin(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, "signed_challenge is not valid base64", "OAuthException", 400)
 		return
 	}
-	if err := pki.VerifyChallengeSignature(cert, req.Challenge, sig, crypto.SHA256); err != nil {
+	// Every challenge says use_domain, which makes the headset sign an HMAC of
+	// it (DeviceCert.hmacMessageByDomain) instead of the challenge itself.
+	mac := hmac.New(sha256.New, []byte("DEVICE_AUTH"))
+	mac.Write([]byte(req.Challenge))
+	if err := pki.VerifyChallengeSignature(cert, string(mac.Sum(nil)), sig, crypto.SHA256); err != nil {
 		writeAPIError(w, http.StatusUnauthorized, "challenge signature verification failed", "OAuthException", 190)
 		return
 	}
@@ -242,16 +255,12 @@ func (s *Server) handleDeviceLogin(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	// Resolve device: certificate fingerprint → existing_device_ent_id → new registration.
+	// Resolve device: certificate fingerprint → serial number in the certificate.
+	// existing_device_ent_id is only what the caller says and is ignored.
 	var dev store.Device
 	found := false
 	if rec, err := s.Store.CertificateByFingerprint(r.Context(), fp); err == nil {
 		if d, err := s.Store.DeviceByID(r.Context(), rec.DeviceID); err == nil {
-			dev, found = d, true
-		}
-	}
-	if !found && req.ExistingDeviceEntID != "" && req.ExistingDeviceEntID != "0" {
-		if d, err := s.Store.DeviceByEntID(r.Context(), req.ExistingDeviceEntID); err == nil {
 			dev, found = d, true
 		}
 	}
@@ -277,10 +286,11 @@ func (s *Server) handleDeviceLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = s.Store.TouchDevice(r.Context(), dev.ID)
 
-	// If the login carries a user-bound access token, bind this device to that user.
+	// If the login carries a user's access token, the headset is that user's
+	// unless it already belongs to somebody.
 	if req.AccessToken != "" {
-		if p, err := s.Auth.Resolve(r.Context(), req.AccessToken); err == nil && p.User != nil {
-			_ = s.Store.BindDeviceUser(r.Context(), dev.ID, p.User.ID)
+		if p, err := s.Auth.Resolve(r.Context(), req.AccessToken); err == nil && p.User != nil && !p.Delegated() {
+			_, _ = s.Store.ClaimDevice(r.Context(), dev.ID, p.User.ID)
 		}
 	}
 

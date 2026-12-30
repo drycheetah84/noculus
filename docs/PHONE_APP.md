@@ -14,7 +14,7 @@
 
 `BUILD_IMAGE.md` covers the system image.
 
-Claiming can't be undone from the app. A headset that belongs to another account, Meta's app included, refuses this one. A factory reset would free it, but **don't do that yet**: a Quest 3 also has a `pairing_identity` certificate from Meta, which seems to be for its controllers. A reset may delete it, and a Noculus server probably can't give a working replacement. Nobody has tested this. The app never touches the pairing of the controllers: it asks the server to leave out `pairing_identity_cert`, and refuses a package that contains one.
+Claiming can't be undone from the app. A headset that belongs to another account, Meta's app included, refuses this one. A factory reset would free it, but **don't do that yet**: a Quest 3 also has a `pairing_identity` certificate from Meta, which seems to be for its controllers. A reset may delete it, and a Noculus server probably can't give a working replacement. Nobody has tested this. The app never touches the pairing of the controllers: the server never issues a `pairing_identity_cert`, and the app refuses a package that contains one.
 
 ## Getting it
 

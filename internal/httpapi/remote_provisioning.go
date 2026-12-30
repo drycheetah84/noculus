@@ -47,8 +47,14 @@ import (
 //     the DRK JWT signature when drk_cert is supplied, issues a device identity
 //     certificate for device_identity_pubkey from the private intermediate CA, and
 //     returns { device_identity_cert_pkg } - a server-signed JWT with claims
-//     {serial, device_identity_cert, pairing_identity_cert?}. DeviceCert.
-//     installAllCertificates() validates the server signature and installs them.
+//     {serial, device_identity_cert}. DeviceCert.installAllCertificates()
+//     validates the server signature and installs it. The headset also accepts
+//     a pairing_identity_cert, which this server never sends: the one from Meta
+//     belongs to the controllers and must not be replaced.
+//
+// A server without Meta's keys can't tell a real headset from a made-up one, so
+// step 3 needs the session of a user, who becomes the headset's owner. Only the
+// owner can get another certificate for the same serial number.
 
 const registrationIssuer = "FRL_EUREKA_SERVER_KEY"
 
@@ -185,8 +191,6 @@ type remoteRegisterRequest struct {
 	RegistrationPkg string `json:"registration_pkg"`
 	DrkCert         string `json:"drk_cert"`
 	UserAccessToken string `json:"user_access_token"`
-	// Sent by the phone app, which leaves the controllers' certificate alone.
-	SkipPairingCert bool `json:"skip_pairing_cert"`
 }
 
 func (s *Server) handleRemoteProvisioningRegister(w http.ResponseWriter, r *http.Request) {
@@ -213,8 +217,14 @@ func (s *Server) handleRemoteProvisioningRegister(w http.ResponseWriter, r *http
 		return
 	}
 
+	who := s.provisioningUser(r.Context(), req, serial)
+	if who == "" {
+		writeAPIError(w, http.StatusUnauthorized, "sign in to register a headset", "OAuthException", 190)
+		return
+	}
+
 	// 1. Challenge must be one we issued for this serial and not yet used.
-	nonceRec, storedSerial, err := s.Store.ConsumeChallenge(r.Context(), challenge)
+	_, storedSerial, err := s.Store.ConsumeChallenge(r.Context(), challenge)
 	if err != nil {
 		writeAPIError(w, http.StatusUnauthorized, "registration challenge unknown, expired or already used", "OAuthException", 190)
 		return
@@ -263,14 +273,8 @@ func (s *Server) handleRemoteProvisioningRegister(w http.ResponseWriter, r *http
 		} else if hasDI3 {
 			// DI3 packages are unsigned (alg none) in the stock flow; tolerate a
 			// signed package carrying DI3 evidence without a DRK cert.
-		} else if req.UserAccessToken != "" || req.AccessToken != "" {
-			// User-access-token route: the device may still sign with its DRK,
-			// but the server was not given drk_cert. Challenge possession plus a
-			// valid access token (checked below when resolvable) gates issuance.
-			s.Log.Warn("remote provisioning register: signed registration_pkg without drk_cert; relying on access token + challenge proof", "serial", serial)
 		} else {
-			writeAPIError(w, http.StatusBadRequest, "signed registration_pkg requires drk_cert", "OAuthException", 400)
-			return
+			s.Log.Warn("remote provisioning register: signed registration_pkg without drk_cert", "serial", serial)
 		}
 	}
 	if hasDI3 {
@@ -279,7 +283,20 @@ func (s *Server) handleRemoteProvisioningRegister(w http.ResponseWriter, r *http
 		s.Log.Info("remote provisioning register: DI3 evidence present", "serial", serial, "bcc_chain_len", len(jwt.ClaimString("bcc_chain")))
 	}
 
-	// 4. Issue device identity certificate(s) for the device's public key(s).
+	// 4. The headset must be this user's, or nobody's yet.
+	dev, err := s.claimHeadset(r.Context(), serial, jwt.ClaimString("soc_serial"), who)
+	if errors.Is(err, errNotOwner) {
+		s.Log.Warn("remote provisioning register: headset belongs to someone else", "serial", serial, "user", who)
+		writeAPIError(w, http.StatusForbidden, err.Error(), "OAuthException", 200)
+		return
+	}
+	if err != nil {
+		s.Log.Error("remote provisioning claim failed", "err", err)
+		writeAPIError(w, http.StatusInternalServerError, "could not register the headset", "ServerError", 500)
+		return
+	}
+
+	// 5. Issue the device identity certificate for the device's public key.
 	now := time.Now().UTC()
 	leafPEM, cert, err := s.PKI.IssueDeviceCertFromPublicKey(pub, pkix.Name{
 		CommonName:   serial,
@@ -300,100 +317,73 @@ func (s *Server) handleRemoteProvisioningRegister(w http.ResponseWriter, r *http
 		"exp":                  now.Add(48 * time.Hour).Unix(),
 	}
 
-	if pairingPEM := jwt.ClaimString("pairing_identity_pubkey"); strings.TrimSpace(pairingPEM) != "" && !req.SkipPairingCert {
-		if ppub, err := parseDevicePublicKey(pairingPEM); err == nil {
-			_, pcert, err := s.PKI.IssueDeviceCertFromPublicKey(ppub, pkix.Name{
-				CommonName:   serial + "-pairing",
-				Organization: []string{"Private Horizon Pairing Device"},
-			}, pki.DeviceCertRequest{CommonName: serial + "-pairing"})
-			if err == nil {
-				claims["pairing_identity_cert"] = string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: pcert.Raw}))
-			} else {
-				s.Log.Warn("pairing identity cert issuance failed", "err", err)
-			}
-		}
-	}
-
 	certPkg, err := s.PKI.SignJWT(claims)
 	if err != nil {
 		writeAPIError(w, http.StatusInternalServerError, "could not sign device identity certificate package", "ServerError", 500)
 		return
 	}
 
-	// 5. Persist device + certificate for subsequent /login and auditing.
-	s.recordProvisionedDevice(r.Context(), r, req, jwt, serial, nonceRec, cert, string(leafPEM))
+	// 6. Persist the certificate for /login, revocation and auditing.
+	fp := pki.FingerprintSHA256(cert)
+	if err := s.Store.AddDeviceCertificate(r.Context(), store.DeviceCertificate{
+		DeviceID: dev.ID, FingerprintSHA256: fp, Subject: cert.Subject.CommonName, SerialHex: pki.SerialHex(cert),
+		CertPEM: string(leafPEM), CAFingerprint: pki.FingerprintSHA256(s.PKI.InterCert), ExpiresAt: cert.NotAfter,
+	}); err != nil {
+		s.Log.Error("remote provisioning add cert failed", "err", err)
+		writeAPIError(w, http.StatusInternalServerError, "could not store the device certificate", "ServerError", 500)
+		return
+	}
+	detail, _ := json.Marshal(map[string]any{"fingerprint": fp, "serial": serial, "user": who, "drk_cert": req.DrkCert != "", "di3_evidence": hasDI3})
+	s.Store.Audit(r.Context(), "device_auth", "device.remote_provision", dev.ID, detail)
 
 	writeJSON(w, http.StatusOK, map[string]any{"device_identity_cert_pkg": certPkg})
 }
 
-func (s *Server) recordProvisionedDevice(ctx context.Context, r *http.Request, req remoteRegisterRequest, jwt *pki.DecodedJWT, serial, nonceRec string, cert *x509.Certificate, leafPEM string) {
-	fp := pki.FingerprintSHA256(cert)
-	var dev store.Device
-	if existing, err := s.Store.CertificateByFingerprint(ctx, fp); err == nil {
-		if d, derr := s.Store.DeviceByID(ctx, existing.DeviceID); derr == nil {
-			dev = d
-		}
-	}
-	if dev.ID == "" {
-		devs, err := s.Store.ListDevicesBySerial(ctx, serial, 1)
-		if err == nil && len(devs) > 0 {
-			dev = devs[0]
-		} else {
-			meta, _ := json.Marshal(map[string]any{
-				"provisioned":       true,
-				"drk_verified":      req.DrkCert != "",
-				"di3_evidence":      jwt.ClaimString("bcc_chain") != "",
-				"registration_nonce": strings.TrimPrefix(nonceRec, "remote:"),
-			})
-			d, err := s.Store.CreateDevice(ctx, "eureka", serial, jwt.ClaimString("soc_serial"), meta)
-			if err != nil {
-				s.Log.Error("remote provisioning create device failed", "err", err, "serial", serial)
-				return
-			}
-			dev = d
-		}
-	}
-	if existing, err := s.Store.CertificateByFingerprint(ctx, fp); errors.Is(err, store.ErrNotFound) {
-		rec := store.DeviceCertificate{
-			DeviceID:          dev.ID,
-			FingerprintSHA256: fp,
-			Subject:           cert.Subject.CommonName,
-			SerialHex:         pki.SerialHex(cert),
-			CertPEM:           leafPEM,
-			CAFingerprint:     pki.FingerprintSHA256(s.PKI.InterCert),
-			ExpiresAt:         cert.NotAfter,
-		}
-		if err := s.Store.AddDeviceCertificate(ctx, rec); err != nil && !strings.Contains(err.Error(), "duplicate key") {
-			s.Log.Error("remote provisioning add cert failed", "err", err)
-		}
-	} else if err == nil && existing.RevokedAt != nil {
-		s.Log.Warn("remote provisioning reused a revoked certificate fingerprint", "fingerprint", fp)
-	}
-	if soc := jwt.ClaimString("soc_serial"); soc != "" {
-		_ = s.Store.UpdateDeviceSocSerial(ctx, dev.ID, soc)
-	}
-	_ = s.Store.TouchDevice(ctx, dev.ID)
+var errNotOwner = errors.New("this headset belongs to another account")
 
-	// Bind an owner if one of the supplied tokens maps to a user/device session.
+// provisioningUser returns the id of the user who asks for a certificate, "" if
+// there is none. A headset's own session stands for its owner, but only for
+// that headset; the sessions of apps don't count.
+func (s *Server) provisioningUser(ctx context.Context, req remoteRegisterRequest, serial string) string {
 	for _, tok := range []string{req.AccessToken, req.UserAccessToken} {
-		if tok == "" {
-			continue
-		}
 		p, err := s.Auth.Resolve(ctx, tok)
 		if err != nil {
 			continue
 		}
-		if p.User != nil {
-			_ = s.Store.BindDeviceUser(ctx, dev.ID, p.User.ID)
-			break
+		if p.User != nil && !p.Delegated() {
+			return p.User.ID
 		}
-		if p.DeviceID != "" {
-			if d, err := s.Store.DeviceByID(ctx, p.DeviceID); err == nil && d.UserID != "" {
-				_ = s.Store.BindDeviceUser(ctx, dev.ID, d.UserID)
-				break
+		if p.Kind == "device" && p.DeviceID != "" {
+			if d, err := s.Store.DeviceByID(ctx, p.DeviceID); err == nil && d.Serial == serial && d.UserID != "" {
+				return d.UserID
 			}
 		}
 	}
-	detail, _ := json.Marshal(map[string]any{"fingerprint": fp, "serial": serial, "drk_cert": req.DrkCert != ""})
-	s.Store.Audit(ctx, "device_auth", "device.remote_provision", dev.ID, detail)
+	return ""
+}
+
+// claimHeadset returns the headset with this serial number after making the
+// user its owner, or errNotOwner.
+func (s *Server) claimHeadset(ctx context.Context, serial, soc, userID string) (store.Device, error) {
+	devs, err := s.Store.ListDevicesBySerial(ctx, serial, 1)
+	if err != nil {
+		return store.Device{}, err
+	}
+	var dev store.Device
+	if len(devs) > 0 {
+		dev = devs[0]
+	} else if dev, err = s.Store.CreateDevice(ctx, "eureka", serial, soc, nil); err != nil {
+		return dev, err
+	}
+	ok, err := s.Store.ClaimDevice(ctx, dev.ID, userID)
+	if err != nil {
+		return dev, err
+	}
+	if !ok {
+		return dev, errNotOwner
+	}
+	if soc != "" && dev.SocSerial != soc {
+		err = s.Store.UpdateDeviceSocSerial(ctx, dev.ID, soc)
+	}
+	return dev, err
 }
