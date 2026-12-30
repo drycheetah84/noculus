@@ -16,6 +16,18 @@ if [ "$1" = check ]; then
   "${docker[@]}" compose version || echo 'no docker compose'
   sudo -n true 2> /dev/null && echo 'sudo works without a password' || echo 'sudo needs a password'
   ss -tln
+  echo '--- tools'
+  id
+  loginctl show-user "$USER" -p Linger 2> /dev/null || true
+  systemctl --user is-system-running 2>&1 || true
+  for t in cloudflared psql postgres tmux screen node go curl openssl; do printf '%s: ' "$t"; command -v "$t" || echo no; done
+  ls /usr/lib/postgresql 2> /dev/null || echo 'no postgres'
+  echo '--- tunnels (tokens hidden)'
+  hide() { sed -E 's/(--token(=| +))[^ ]+/\1HIDDEN/g; s/eyJ[A-Za-z0-9_=-]+/HIDDEN/g'; }
+  ps -eo user:16,args | grep '[c]loudflared' | hide | cut -c1-220 || true
+  ls ~/.cloudflared 2> /dev/null || echo 'no ~/.cloudflared'
+  systemctl list-units --type=service --state=running --no-legend 2> /dev/null | grep -i cloudflared | hide || true
+  systemctl --user list-units --type=service --state=running --no-legend --plain 2> /dev/null | awk '{print $1}' || true
   exit
 fi
 
