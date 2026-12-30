@@ -8,6 +8,28 @@ python3 tools/ota/build_image.py q3_53145330037100520.zip out
 
 It needs Python 3.8+ and `openssl` (on Windows use WSL). `out/stock` holds the untouched partitions, `out/modified` the changed ones. Both pairs are verified before the script reports success. Don't commit or share them: they contain Meta's software. Keep `out/avb.pem` private.
 
+## Test from RAM first
+
+`fastboot boot` starts a boot image from RAM without flashing a partition. The command is in this build's bootloader; **whether it works on a headset has not been tried yet.**
+
+```bash
+python3 tools/ota/build_ram_boot.py q3_53145330037100520.zip ram
+adb shell getprop ro.build.version.incremental   # must be 53145330037100520
+adb reboot bootloader                            # the bootloader, not fastbootd
+fastboot getvar unlocked                         # must say yes
+fastboot boot ram/stock-boot.img                 # first the untouched image
+```
+
+If the headset starts normally, repeat with `ram/ram-boot.img` and check:
+
+```bash
+adb shell getprop ro.boot.noculus                # prints ram
+```
+
+After a normal reboot the property is gone. Type `fastboot boot`, never `fastboot flash boot`: that partition also holds the recovery. If the headset hangs, hold the power button until it restarts. Android still writes its data as usual, and the bootloader may update the slot's boot flags.
+
+The changed image has one extra file in its ramdisk, `/system/etc/ramdisk/build.prop`, which init reads during startup. Replacing apps from RAM needs more than this and isn't built yet.
+
 ## Before flashing
 
 - The bootloader must be unlocked, and `critical` alone may not be enough: `fastboot getvar unlocked` should say `yes`.

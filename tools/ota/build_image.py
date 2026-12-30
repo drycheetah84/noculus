@@ -20,7 +20,7 @@ Needs Python 3.8+ and the openssl command.
 import argparse, bz2, hashlib, lzma, os, struct, subprocess, sys, zipfile
 
 BLOCK = 4096
-ALLOWED = {"system", "system_ext", "product", "vbmeta_system"}
+ALLOWED = {"system", "system_ext", "product", "vbmeta_system", "boot"}  # boot: only for build_ram_boot.py
 OLD = b"# how long bootanimation is allowed to run after surfaceflinger started\n"
 NEW = b"ro.noculus.test=1\n"
 NEW += b"#" * (len(OLD) - len(NEW) - 1) + b"\n"
