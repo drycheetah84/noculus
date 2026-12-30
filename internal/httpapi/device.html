@@ -2,43 +2,37 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
 <title>Sign in to Noculus</title>
+<link rel="icon" href="/site/eye.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/site/style.css">
 <style nonce="{{NONCE}}">
-body{margin:0;min-height:100vh;display:grid;place-items:center;background:#14111f;color:#f0eef8;font:17px/1.45 system-ui,sans-serif}
-main{width:min(92vw,24rem);padding:1.5rem 0}
-h1{font-size:1.4rem;margin:0 0 .5rem}
-label{display:block;margin:.9rem 0 .25rem}
-input,button{font:inherit;box-sizing:border-box;width:100%;padding:.7rem .8rem;border-radius:.45rem;border:1px solid #3a3450;background:#1f1b2e;color:inherit}
-input:focus-visible,button:focus-visible{outline:2px solid #ff9d80;outline-offset:1px}
-#code{font-size:1.5rem;letter-spacing:.15em;text-align:center;text-transform:uppercase}
-button{margin-top:1.1rem;background:#ff7a55;border-color:#ff7a55;color:#22100a;font-weight:650;cursor:pointer}
-button.plain{background:none;border:0;color:#ff9d80;margin-top:.6rem}
-button:disabled{opacity:.55}
-#msg{min-height:1.5em;margin:1rem 0 0}
-#msg.bad{color:#ffa8a8}
-[hidden]{display:none!important}
+.card{display:grid;gap:24px;max-width:468px;align-content:start}
+.card form,.card form>div{display:grid;gap:16px}
+#code{height:64px;font-size:24px;letter-spacing:.12em;text-align:center;text-transform:uppercase}
+#msg:empty{display:none}
 </style>
-<main data-registration="{{REGISTRATION}}">
+<header><div class="bar"><a class="brand" href="/" aria-label="Noculus home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9c4.5 6 13.5 6 18 0M6.8 12.4 5 16M12 13.6v4M17.2 12.4 19 16"/></svg>Noculus</a></div></header>
+<main class="card" data-registration="{{REGISTRATION}}">
 <h1>Sign in to Noculus</h1>
 <form id="step1">
- <label for="code">Code shown in the headset</label>
- <input id="code" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" maxlength="9" placeholder="ABCD-EFGH" required>
- <button>Continue</button>
+ <label for="code">Code shown in the headset <input id="code" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" maxlength="9" placeholder="ABCD-EFGH" required></label>
+ <button class="btn">Continue</button>
 </form>
 <form id="step2" hidden>
- <p><strong id="dev"></strong> will be signed in to your account. Only continue if this is your headset and it shows the code <strong id="shown"></strong>.</p>
+ <p class="second"><strong id="dev"></strong> will be signed in to your account. Only continue if this is your headset and it shows the code <strong id="shown"></strong>.</p>
  <div id="old">
-  <label for="login">E-mail or username</label><input id="login" autocomplete="username">
+  <label for="login">E-mail or username <input id="login" autocomplete="username"></label>
  </div>
  <div id="new" hidden>
-  <label for="email">E-mail</label><input id="email" type="email" autocomplete="email">
-  <label for="username">Username</label><input id="username" autocomplete="username">
-  <label for="name">Name others see</label><input id="name" autocomplete="nickname">
-  <div id="inv" hidden><label for="invite">Invite code</label><input id="invite" autocomplete="off"></div>
+  <label for="email">E-mail <input id="email" type="email" autocomplete="email"></label>
+  <label for="username">Username <input id="username" autocomplete="username"></label>
+  <label for="name">Name others see <input id="name" autocomplete="nickname"></label>
+  <div id="inv" hidden><label for="invite">Invite code <input id="invite" autocomplete="off"></label></div>
  </div>
- <label for="pw">Password</label><input id="pw" type="password" autocomplete="current-password">
- <button id="go">Sign in the headset</button>
- <button type="button" class="plain" id="swap" hidden>Create a new account</button>
+ <label for="pw">Password <input id="pw" type="password" autocomplete="current-password"></label>
+ <button id="go" class="btn">Sign in the headset</button>
+ <button type="button" class="link" id="swap" hidden>Create a new account</button>
 </form>
 <p id="msg" role="status"></p>
 </main>

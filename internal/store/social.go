@@ -686,6 +686,31 @@ func (s *Store) Records(ctx context.Context, kind, user, subject string, limit i
 	return out, rows.Err()
 }
 
+// RatingTotal is how many people rated an app and the average they gave.
+type RatingTotal struct {
+	Count   int
+	Average float64
+}
+
+// RatingTotals returns the ratings of all apps by app id.
+func (s *Store) RatingTotals(ctx context.Context) (map[string]RatingTotal, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT subject, count(*), avg(CASE WHEN data->>'score' ~ '^[0-9]{1,2}$' THEN (data->>'score')::int ELSE 0 END)::float8 FROM records WHERE kind='app_review' AND (expires_at IS NULL OR expires_at>now()) GROUP BY subject`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]RatingTotal{}
+	for rows.Next() {
+		var id string
+		var t RatingTotal
+		if err := rows.Scan(&id, &t.Count, &t.Average); err != nil {
+			return nil, err
+		}
+		out[id] = t
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) DeleteRecord(ctx context.Context, kind, user, id string) (bool, error) {
 	t, err := s.Pool.Exec(ctx, `DELETE FROM records WHERE kind=$1 AND id=$3 AND user_id=$2::uuid`, kind, user, id)
 	return t.RowsAffected() > 0, err

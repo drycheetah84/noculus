@@ -247,6 +247,12 @@ func webCard(a store.App, owned bool) map[string]any {
 		"version": a.Version, "state": state, "early_access": m["early_access"] == true, "added": a.CreatedAt, "installable": a.LatestBinaryID != ""}
 }
 
+// rated adds the number of ratings and their average to a card.
+func rated(card map[string]any, t store.RatingTotal) map[string]any {
+	card["ratings"], card["rating"] = t.Count, t.Average
+	return card
+}
+
 func (s *Server) webApps(w http.ResponseWriter, r *http.Request) {
 	apps, err := s.Store.ListApps(r.Context(), true)
 	if err != nil {
@@ -258,12 +264,17 @@ func (s *Server) webApps(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
+	stars, err := s.Store.RatingTotals(r.Context())
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
 	out := []map[string]any{}
 	for _, a := range apps {
 		if appMeta(a)["system_update"] == true {
 			continue // parts of the system, not something to browse
 		}
-		out = append(out, webCard(a, own[a.ID]))
+		out = append(out, rated(webCard(a, own[a.ID]), stars[a.ID]))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"apps": out})
 }
@@ -301,10 +312,13 @@ func (s *Server) webApp(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	reviews, sum, names := []map[string]any{}, 0, map[string]string{}
+	reviews, sum, names, scores := []map[string]any{}, 0, map[string]string{}, [5]int{}
 	for _, v := range rs {
 		score := reviewScore(v.Data["score"])
 		sum += score
+		if score >= 1 && score <= 5 {
+			scores[score-1]++
+		}
 		title, text := asStringAny(v.Data["title"]), asStringAny(v.Data["description"])
 		if title == "" && text == "" || len(reviews) >= 30 {
 			continue
@@ -314,7 +328,7 @@ func (s *Server) webApp(w http.ResponseWriter, r *http.Request) {
 		}
 		reviews = append(reviews, map[string]any{"score": score, "title": title, "text": text, "by": names[v.UserID], "date": v.UpdatedAt})
 	}
-	out["reviews"], out["ratings"] = reviews, len(rs)
+	out["reviews"], out["ratings"], out["scores"] = reviews, len(rs), scores
 	if len(rs) > 0 {
 		out["rating"] = float64(sum) / float64(len(rs))
 	}
@@ -384,10 +398,15 @@ func (s *Server) webLibrary(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
+	stars, err := s.Store.RatingTotals(r.Context())
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
 	out := []map[string]any{}
 	for _, e := range es {
 		if appMeta(e.App)["system_update"] != true {
-			out = append(out, webCard(e.App, true))
+			out = append(out, rated(webCard(e.App, true), stars[e.App.ID]))
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"apps": out})

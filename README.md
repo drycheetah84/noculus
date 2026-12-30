@@ -54,7 +54,7 @@ The server's own address (`META_PUBLIC_BASE_URL`) opens the Noculus site: store,
 
 To run it, sign in, open `/manage` and enter `META_ADMIN_TOKEN` once; your account is an administrator from then on. **Manage** adds apps by APK (package, version and version code are read from the file), edits their pages and pictures, publishes them and hands them out. New apps stay hidden until you publish them. Pictures can be PNG or JPEG.
 
-The page and its files are in `internal/httpapi/site/` and are built into the binary; there is no build step. Its session cookie can't be read by scripts and only counts together with a header that other websites can't send. The font is Bricolage Grotesque (SIL Open Font License, see `bricolage-LICENSE.txt`).
+The page and its files are in `internal/httpapi/site/` and are built into the binary; there is no build step. Its session cookie can't be read by scripts and only counts together with a header that other websites can't send. The store pages follow the layout of Meta's web store, under the Noculus name and logo. The typeface is Figtree, icons are Lucide; see `licenses.txt`.
 
 ## Admin examples
 

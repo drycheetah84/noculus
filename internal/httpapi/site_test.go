@@ -6,12 +6,14 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"unicode/utf16"
@@ -237,6 +239,19 @@ func TestSiteStoreAndAdmin(t *testing.T) {
 	if l := bob.want(200, "GET", "/web/library", nil)["apps"].([]any); len(l) != 1 {
 		t.Fatal(l)
 	}
+	// Ratings show on cards and app pages alike.
+	for i, score := range []any{5, "2"} {
+		data, _ := json.Marshal(map[string]any{"score": score, "title": "Fun"})
+		if _, err := w.s.Store.Pool.Exec(ctx, `INSERT INTO records(id,kind,user_id,subject,status,data) SELECT 'review:test:'||$1,'app_review',id,$2,'',$3::jsonb FROM users ORDER BY id OFFSET $4 LIMIT 1`, strconv.Itoa(i), id, string(data), i); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if c := bob.want(200, "GET", "/web/library", nil)["apps"].([]any)[0].(map[string]any); c["ratings"] != 2.0 || c["rating"] != 3.5 {
+		t.Fatal(c)
+	}
+	if a := bob.want(200, "GET", "/web/apps/"+id, nil); a["rating"] != 3.5 || fmt.Sprint(a["scores"]) != "[0 1 0 0 1]" {
+		t.Fatal(a["rating"], a["scores"])
+	}
 	// Versions only go up, and an APK can't replace another app.
 	al.want(409, "POST", "/web/admin/apk", testAPK(t, "com.example.new", "1.0", 5, false))
 	al.want(409, "POST", "/web/admin/apk?app="+w.app.ID, testAPK(t, "com.example.new", "1.1", 6, false))
@@ -279,7 +294,7 @@ func TestSiteStoreAndAdmin(t *testing.T) {
 
 func TestSitePages(t *testing.T) {
 	w := newWorld(t)
-	for path, want := range map[string]string{"/": "text/html", "/store/1": "text/html", "/library": "text/html", "/manage/1": "text/html", "/site/app.js": "text/javascript", "/site/style.css": "text/css", "/site/bricolage.woff2": "font/woff2", "/site/eye.svg": "image/svg+xml"} {
+	for path, want := range map[string]string{"/": "text/html", "/store/1": "text/html", "/library": "text/html", "/manage/1": "text/html", "/site/app.js": "text/javascript", "/site/style.css": "text/css", "/site/figtree.woff2": "font/woff2", "/site/eye.svg": "image/svg+xml"} {
 		rec := httptest.NewRecorder()
 		w.h.ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
 		if rec.Code != 200 || !strings.HasPrefix(rec.Header().Get("Content-Type"), want) || rec.Body.Len() == 0 {
