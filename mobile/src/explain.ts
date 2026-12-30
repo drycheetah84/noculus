@@ -19,7 +19,7 @@ const HEADSET: Record<number, string> = {
 };
 
 export function explain(e: unknown): string {
-  if (e instanceof NotYoursError) return 'This headset belongs to another account. Sign in with that account, or factory-reset the headset.';
+  if (e instanceof NotYoursError) return 'This headset belongs to another account. Sign in with that account.';
   if (e instanceof HeadsetError) return HEADSET[e.code] ?? `The headset reported a problem (${e.code}${e.details ? `: ${e.details}` : ''}).`;
   if (e instanceof LinkError) return e.reason === 'timeout' ? 'The headset isn’t answering. Keep it awake and close by.' : 'The connection to the headset was lost.';
   if (e instanceof ServerError) return e.status === 401 && e.message === 'authentication required' ? 'Your sign-in has expired. Sign out and in again.' : sentence(e.message);
