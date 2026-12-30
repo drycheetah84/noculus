@@ -85,3 +85,7 @@ Y
 fi
 systemctl --user enable --now noculus-tunnel.service 2> /dev/null
 systemctl --user is-active noculus-db noculus noculus-tunnel
+echo 'User services that failed:'
+systemctl --user list-units --failed --plain --no-legend
+echo 'Running:'
+systemctl --user list-units --type=service --state=running --plain --no-legend | awk '{print $1}' | xargs
