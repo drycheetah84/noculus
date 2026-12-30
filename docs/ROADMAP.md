@@ -12,8 +12,9 @@ The server answers every call that was found in the system apps of firmware 5314
 
 ## Website
 - [x] Store, app pages, accounts, library, headsets with remote install, app management for administrators
-- [ ] Developer dashboard: developer accounts that own apps, release channels, achievements and leaderboards, statistics
-- [ ] Friends, parties and photos; writing reviews; account settings; people management
+- [x] Developer portal: apps owned by a team, builds, release channels, review, achievements, leaderboards, add-ons, destinations, statistics
+- [x] People, parties, messages, notifications and photos; writing reviews; account settings; accounts, reports and system updates for administrators
+- [ ] Release channels and SDK definitions haven't been tried with a real headset
 - [x] Headset sign-in needs a certificate from this server; certificates need a signed-in owner
 - [ ] Verify the factory key (DRK) of a headset. Until then somebody with an account could register a serial number before its owner does
 

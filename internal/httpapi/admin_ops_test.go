@@ -11,6 +11,7 @@ func TestSystemAppUpdatesAndAppChanges(t *testing.T) {
 	w := newWorld(t)
 	b, err := w.s.Store.CreateBinary(t.Context(), store.Binary{AppID: w.app.ID, PackageName: w.app.PackageName, Version: "2.0", VersionCode: 20, Size: 7, SHA256: "ab", BlobPath: "x"})
 	must(t, err)
+	must(t, w.s.Store.SetAppBinary(t.Context(), w.app.ID, b.Version, b.VersionCode, b.ID))
 	check := func(channel string) []any {
 		t.Helper()
 		if channel != "" {

@@ -21,6 +21,10 @@ func (x *exec) requestedBinary() (store.App, *store.Binary) {
 		if !x.ok(err) || !x.visible(a) {
 			return store.App{}, nil
 		}
+		// Builds that were never on the viewer's channel are for testers only.
+		if mine := x.latestBinary(a); mine == nil || b.ID != mine.ID && b.VersionCode > mine.VersionCode {
+			return store.App{}, nil
+		}
 		return a, &b
 	}
 	a, ok := x.findApp()
@@ -284,10 +288,12 @@ var appRoots = map[string]rootFunc{
 		}
 		ch := x.str("release_channel_id")
 		ch = ch[strings.LastIndex(ch, ":")+1:]
-		if ch != "" && ch != "LIVE" {
-			return nil // each app has a single channel
+		if ch == "" {
+			ch = store.Live
 		}
-		x.setState(u.ID, "app_channel."+a.ID, "LIVE")
+		if !x.ok(x.s.Store.UseChannel(x.ctx, a.ID, u.ID, ch)) {
+			return nil // not a channel for this user
+		}
 		return Obj{"application": x.appObj(a)}
 	}),
 	"entitlement_set_hidden": authed(func(x *exec, u *store.User) any {

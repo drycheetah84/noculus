@@ -221,6 +221,10 @@ func (x *exec) reviewObj(r store.Record) Obj {
 	o := Obj{"__typename": "QualityRating", "id": r.ID, "score": score(r), "date": unix(r.UpdatedAt), "review_title": scalar(r.Data["title"]), "review_description": scalar(r.Data["description"]),
 		"is_review": scalar(r.Data["title"]) != "" || scalar(r.Data["description"]) != "", "is_early_access_review": false, "developer_response": nil,
 		"translated_developer_response_body": nil, "translated_review_description": nil, "translated_review_title": nil}
+	if t := scalar(r.Data["reply"]); t != "" {
+		at, _ := strconv.ParseInt(scalar(r.Data["replied_at"]), 10, 64)
+		o["developer_response"] = Obj{"id": r.ID + ":reply", "body": t, "date": at}
+	}
 	o["author"] = func() any { return x.userByUUID(r.UserID) }
 	marks := func(status, user string) int {
 		rs, err := x.s.Store.Records(x.ctx, "review_mark", user, r.ID, maxReviews)

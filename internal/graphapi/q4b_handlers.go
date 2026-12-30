@@ -119,6 +119,9 @@ func (s *Service) q4bManagedNodes(ctx context.Context, userID string) ([]any, []
 	available := make([]any, 0)
 	for _, a := range apps {
 		var bin *store.Binary
+		if mine, err := s.Store.AppFor(ctx, a, userID); err == nil {
+			a = mine
+		}
 		if a.LatestBinaryID != "" {
 			if b, err := s.Store.BinaryByID(ctx, a.LatestBinaryID); err == nil {
 				bin = &b

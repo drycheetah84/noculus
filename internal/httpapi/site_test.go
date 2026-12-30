@@ -227,11 +227,13 @@ func TestSiteStoreAndAdmin(t *testing.T) {
 	al.want(401, "GET", "/web/admin/apps", nil, webHeader, "")
 
 	// A new app starts hidden.
-	al.want(400, "POST", "/web/admin/apk", []byte("not an apk"))
-	id, _ := al.want(201, "POST", "/web/admin/apk", testAPK(t, "com.example.new", "1.0", 5, false))["id"].(string)
+	al.want(400, "POST", "/web/dev/apk", []byte("not an apk"))
+	id, _ := al.want(200, "POST", "/web/dev/apk", testAPK(t, "com.example.new", "1.0", 5, false))["id"].(string)
 	bob.want(404, "GET", "/web/apps/"+id, nil)
 	bob.want(404, "POST", "/web/apps/"+id+"/claim", nil)
-	al.want(200, "PATCH", "/web/admin/apps/"+id, map[string]any{"published": true, "metadata": map[string]any{"free": true}})
+	bob.want(409, "POST", "/web/dev/apk", testAPK(t, "com.example.new", "9.0", 9, false)) // it's hers
+	al.want(200, "PATCH", "/web/dev/apps/"+id, map[string]any{"free": true})
+	al.want(200, "POST", "/web/admin/review/"+id, map[string]any{"approve": true})
 	bob.want(200, "POST", "/web/apps/"+id+"/claim", nil)
 	if a := bob.want(200, "GET", "/web/apps/"+id, nil); a["state"] != "owned" || a["name"] != "Test Game" || a["download"] == nil {
 		t.Fatal(a)
@@ -253,16 +255,20 @@ func TestSiteStoreAndAdmin(t *testing.T) {
 		t.Fatal(a["rating"], a["scores"])
 	}
 	// Versions only go up, and an APK can't replace another app.
-	al.want(409, "POST", "/web/admin/apk", testAPK(t, "com.example.new", "1.0", 5, false))
-	al.want(409, "POST", "/web/admin/apk?app="+w.app.ID, testAPK(t, "com.example.new", "1.1", 6, false))
-	al.want(201, "POST", "/web/admin/apk?app="+id, testAPK(t, "com.example.new", "1.1", 6, false))
+	al.want(409, "POST", "/web/dev/apk", testAPK(t, "com.example.new", "1.0", 5, false))
+	al.want(409, "POST", "/web/dev/apps/"+w.app.ID+"/builds", testAPK(t, "com.example.new", "1.1", 6, false))
+	al.want(200, "POST", "/web/dev/apps/"+id+"/builds?channel=LIVE", testAPK(t, "com.example.new", "1.1", 6, false))
 	if a, err := w.s.Store.AppByID(ctx, id); err != nil || a.VersionCode != 6 || a.Version != "1.1" {
 		t.Fatal(a, err)
 	}
 
 	// Handing out and taking back.
-	p := "/web/admin/apps/" + w.app.ID + "/people/" + w.b.ID
-	bob.want(403, "PUT", p, nil)
+	bob.want(200, "POST", "/web/apps/"+w.app.ID+"/ask", nil)
+	if l := al.want(200, "GET", "/web/dev/apps/"+w.app.ID+"/people", nil)["requests"]; names(l, "username") != "bobby" {
+		t.Fatal(l)
+	}
+	p := "/web/dev/apps/" + w.app.ID + "/people/bobby"
+	bob.want(404, "PUT", p, nil)
 	al.want(200, "PUT", p, nil)
 	if a := bob.want(200, "GET", "/web/apps/"+w.app.ID, nil); a["state"] != "owned" {
 		t.Fatal(a)
@@ -282,9 +288,9 @@ func TestSiteStoreAndAdmin(t *testing.T) {
 	// Pictures
 	var b bytes.Buffer
 	must(t, png.Encode(&b, image.NewGray(image.Rect(0, 0, 4, 4))))
-	al.want(400, "POST", "/web/admin/images", []byte("<svg onload=alert(1)>"))
-	bob.want(403, "POST", "/web/admin/images", b.Bytes())
-	u, _ := al.want(201, "POST", "/web/admin/images", b.Bytes())["url"].(string)
+	al.want(400, "POST", "/web/dev/images", []byte("<svg onload=alert(1)>"))
+	bob.want(403, "POST", "/web/dev/images", b.Bytes())
+	u, _ := al.want(201, "POST", "/web/dev/images", b.Bytes())["url"].(string)
 	rec := httptest.NewRecorder()
 	w.h.ServeHTTP(rec, httptest.NewRequest("GET", strings.TrimPrefix(u, "https://api.example.test"), nil))
 	if rec.Code != 200 || rec.Header().Get("Content-Type") != "image/png" || !bytes.Equal(rec.Body.Bytes(), b.Bytes()) {
@@ -294,7 +300,7 @@ func TestSiteStoreAndAdmin(t *testing.T) {
 
 func TestSitePages(t *testing.T) {
 	w := newWorld(t)
-	for path, want := range map[string]string{"/": "text/html", "/store/1": "text/html", "/library": "text/html", "/manage/1": "text/html", "/site/app.js": "text/javascript", "/site/style.css": "text/css", "/site/figtree.woff2": "font/woff2", "/site/eye.svg": "image/svg+xml"} {
+	for path, want := range map[string]string{"/": "text/html", "/store/1": "text/html", "/library": "text/html", "/manage/review": "text/html", "/developer/1/builds": "text/html", "/people/alice": "text/html", "/site/core.js": "text/javascript", "/site/app.js": "text/javascript", "/site/style.css": "text/css", "/site/figtree.woff2": "font/woff2", "/site/eye.svg": "image/svg+xml"} {
 		rec := httptest.NewRecorder()
 		w.h.ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
 		if rec.Code != 200 || !strings.HasPrefix(rec.Header().Get("Content-Type"), want) || rec.Body.Len() == 0 {

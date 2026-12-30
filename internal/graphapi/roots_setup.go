@@ -149,7 +149,7 @@ func privacyOptions(key, def string) []Obj {
 	if def == "ON" || def == "OFF" {
 		return []Obj{opt("ON", "On", ""), opt("OFF", "Off", "")}
 	}
-	return []Obj{opt("ANYONE", "Anyone", "Everyone on this server"), opt("FOLLOWERS", "People you follow", "Only people you follow"),
+	return []Obj{opt("ANYONE", "Anyone", "Everyone on this server"), opt("FOLLOWERS", "Followers", "Only people who follow you"),
 		opt("FRIENDS", "Friends", "People you follow who follow you back"), opt("SELF", "Only me", "Nobody else")}
 }
 
@@ -167,7 +167,7 @@ func (x *exec) privacyBundles() []Obj {
 	return []Obj{
 		bundle("OPEN", "Open", "Anyone can follow you", "People on this server can find you, follow you and see when you are online.",
 			kv{"OC_VR_PRIVATE_PROFILE", "OFF"}, kv{"ACTIVE_STATUS", "ON"}, kv{"CURRENT_ACTIVITY", "ANYONE"}),
-		bundle("FRIENDS", "Friends", "You approve who follows you", "Only people you follow can see what you are doing.",
+		bundle("FRIENDS", "Friends", "You approve who follows you", "Only your followers can see what you are doing.",
 			kv{"OC_VR_PRIVATE_PROFILE", "ON"}, kv{"ACTIVE_STATUS", "ON"}, kv{"CURRENT_ACTIVITY", "FOLLOWERS"}),
 		bundle("SOLO", "Solo", "Keep to yourself", "Nobody can see when you are online or what you are doing.",
 			kv{"OC_VR_PRIVATE_PROFILE", "ON"}, kv{"ACTIVE_STATUS", "OFF"}, kv{"CURRENT_ACTIVITY", "SELF"}),

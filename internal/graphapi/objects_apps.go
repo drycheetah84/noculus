@@ -43,7 +43,18 @@ func meta(a store.App) map[string]any {
 	return m
 }
 
+// latestBinary is the newest build for the viewer, who may be testing.
 func (x *exec) latestBinary(a store.App) *store.Binary {
+	if x.viewer != nil {
+		var err error
+		if a, err = x.s.Store.AppFor(x.ctx, a, x.viewer.ID); !x.ok(err) {
+			return nil
+		}
+	}
+	return x.liveBinary(a)
+}
+
+func (x *exec) liveBinary(a store.App) *store.Binary {
 	if a.LatestBinaryID == "" {
 		return nil
 	}
@@ -115,7 +126,17 @@ func (x *exec) appObj(a store.App) Obj {
 		return nil
 	}
 	o["viewer_release_channel"] = func() any { return x.channelObj(a, x.appChannel(a.ID)) }
-	o["release_channels"] = func() any { return conn([]Obj{x.channelObj(a, "LIVE")}) }
+	o["release_channels"] = func() any {
+		l := []Obj{x.channelObj(a, store.Live)}
+		if x.viewer != nil {
+			cs, err := x.s.Store.UsableChannels(x.ctx, a.ID, x.viewer.ID)
+			x.fail(err)
+			for _, c := range cs {
+				l = append(l, x.channelObj(a, c.Name))
+			}
+		}
+		return conn(l)
+	}
 	if x.relay {
 		x.storeFields(a, m, o)
 	}
@@ -133,14 +154,22 @@ func (x *exec) entitled(appID string) bool {
 
 func (x *exec) appChannel(appID string) string {
 	if x.viewer == nil {
-		return "LIVE"
+		return store.Live
 	}
-	return stateString(x.stateOf(x.viewer.ID), "app_channel."+appID, "LIVE")
+	name, err := x.s.Store.ChannelOf(x.ctx, appID, x.viewer.ID)
+	if !x.ok(err) {
+		return store.Live
+	}
+	return name
 }
 
 func (x *exec) channelObj(a store.App, name string) Obj {
-	return Obj{"id": a.ID + ":" + name, "channel_name": name, "is_live": name == "LIVE", "is_public": true, "latest_supported_binary": func() any {
-		if b := x.latestBinary(a); b != nil {
+	return Obj{"id": a.ID + ":" + name, "channel_name": name, "is_live": name == store.Live, "is_public": true, "latest_supported_binary": func() any {
+		on, err := x.s.Store.AppOnChannel(x.ctx, a, name)
+		if !x.ok(err) {
+			return nil
+		}
+		if b := x.liveBinary(on); b != nil {
 			return x.binaryFull(a, *b)
 		}
 		return nil

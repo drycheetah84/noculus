@@ -795,3 +795,40 @@ func (s *Store) SetPartyJoinPolicy(ctx context.Context, party, policy string) er
 	_, err := s.Pool.Exec(ctx, `UPDATE parties SET join_policy=?2 WHERE id=?1`, party, policy)
 	return err
 }
+
+// Chat is one of somebody's conversations as a list shows it.
+type Chat struct {
+	Group  Group
+	Last   Message
+	Unread bool
+}
+
+// Chats lists conversations with the latest message first. Groups that only
+// carried a party and in which nobody wrote are left out.
+func (s *Store) Chats(ctx context.Context, user string) ([]Chat, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT `+groupCols+`, COALESCE(x.id,0), COALESCE(u.oculus_id,''), COALESCE(x.body,''), COALESCE(x.sticker_id,''), COALESCE(x.created_at,g.created_at), COALESCE(x.id,0)>m.last_read
+		FROM social_group_members m JOIN social_groups g ON g.id=m.group_id
+		LEFT JOIN social_messages x ON x.id=(SELECT max(id) FROM social_messages WHERE group_id=g.id) LEFT JOIN users u ON u.id=x.sender
+		WHERE m.user_id=?1 AND m.role IN ('admin','member') AND (x.id IS NOT NULL OR g.name<>'' OR g.is_direct) ORDER BY COALESCE(x.created_at,g.created_at) DESC LIMIT 200`, user)
+	return collect(rows, err, func(r database.Row) (c Chat, err error) {
+		g, m := &c.Group, &c.Last
+		return c, r.Scan(&g.ID, &g.Name, &g.Description, &g.ImageURL, &g.IsPublic, &g.RequiresApproval, &g.IsDirect, &g.Creator, &g.AppID, &g.LinkHash, &g.CreatedAt,
+			&m.ID, &m.Sender, &m.Body, &m.StickerID, &m.CreatedAt, &c.Unread)
+	})
+}
+
+// RecentMessages returns the last messages of a group, oldest first.
+func (s *Store) RecentMessages(ctx context.Context, group, reader string, limit int) ([]Message, error) {
+	var from int64
+	err := s.Pool.QueryRow(ctx, `SELECT COALESCE(min(id),1) FROM (SELECT id FROM social_messages WHERE group_id=?1 ORDER BY id DESC LIMIT ?2)`, group, limit).Scan(&from)
+	if err != nil {
+		return nil, err
+	}
+	return s.Messages(ctx, group, reader, from-1, limit)
+}
+
+func (s *Store) HasEdge(ctx context.Context, src, dst, kind string) (bool, error) {
+	var has bool
+	err := s.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM social_edges WHERE src=?1 AND dst=?2 AND kind=?3)`, src, dst, kind).Scan(&has)
+	return has, err
+}

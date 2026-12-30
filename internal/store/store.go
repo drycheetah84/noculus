@@ -79,6 +79,8 @@ type App struct {
 	Metadata       json.RawMessage `json:"metadata"`
 	CreatedAt      time.Time       `json:"created_at"`
 	UpdatedAt      time.Time       `json:"updated_at"`
+	Review         string          `json:"review"` // "" (not sent) | pending | approved | rejected
+	ReviewNote     string          `json:"review_note"`
 }
 
 type Binary struct {
@@ -91,6 +93,8 @@ type Binary struct {
 	SHA256      string    `json:"sha256"`
 	BlobPath    string    `json:"blob_path"`
 	CreatedAt   time.Time `json:"created_at"`
+	Notes       string    `json:"notes"`
+	UploadedBy  string    `json:"uploaded_by"`
 }
 
 type AppAsset struct {
@@ -113,7 +117,6 @@ type Entitlement struct {
 	GrantedAt  time.Time
 	LastUsedAt *time.Time
 	App        App
-	Binary     *Binary
 }
 
 type CloudBackup struct {
@@ -486,12 +489,12 @@ func (s *Store) ConsumeChallenge(ctx context.Context, challenge string) (fingerp
 
 // ---------- Apps / binaries / assets ----------
 
-const appCols = `id, package_name, display_name, developer_name, description, category, icon_url, hero_url, version, version_code, latest_binary_id, published, metadata, created_at, updated_at`
+const appCols = `id, package_name, display_name, developer_name, description, category, icon_url, hero_url, version, version_code, latest_binary_id, published, metadata, created_at, updated_at, review, review_note`
 
 func scanApp(row database.Row) (App, error) {
 	var a App
 	var meta []byte
-	err := row.Scan(&a.ID, &a.PackageName, &a.DisplayName, &a.DeveloperName, &a.Description, &a.Category, &a.IconURL, &a.HeroURL, &a.Version, &a.VersionCode, &a.LatestBinaryID, &a.Published, &meta, &a.CreatedAt, &a.UpdatedAt)
+	err := row.Scan(&a.ID, &a.PackageName, &a.DisplayName, &a.DeveloperName, &a.Description, &a.Category, &a.IconURL, &a.HeroURL, &a.Version, &a.VersionCode, &a.LatestBinaryID, &a.Published, &meta, &a.CreatedAt, &a.UpdatedAt, &a.Review, &a.ReviewNote)
 	if errors.Is(err, sql.ErrNoRows) {
 		return a, ErrNotFound
 	}
@@ -517,8 +520,8 @@ func (s *Store) CreateApp(ctx context.Context, a App) (App, error) {
 	if len(a.Metadata) == 0 || !json.Valid(a.Metadata) {
 		a.Metadata = []byte("{}")
 	}
-	app, err := scanApp(s.Pool.QueryRow(ctx, `INSERT INTO apps(id, package_name, display_name, developer_name, description, category, icon_url, hero_url, version, version_code, published, metadata)
-		VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12) RETURNING `+appCols,
+	app, err := scanApp(s.Pool.QueryRow(ctx, `INSERT INTO apps(id, package_name, display_name, developer_name, description, category, icon_url, hero_url, version, version_code, published, metadata, review)
+		VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,CASE WHEN ?11 THEN 'approved' ELSE '' END) RETURNING `+appCols,
 		a.ID, a.PackageName, a.DisplayName, a.DeveloperName, a.Description, a.Category, a.IconURL, a.HeroURL, a.Version, a.VersionCode, a.Published, a.Metadata))
 	if err != nil && IsDuplicate(err) {
 		return App{}, ErrConflict
@@ -534,9 +537,10 @@ func (s *Store) AppByPackage(ctx context.Context, pkg string) (App, error) {
 	return scanApp(s.Pool.QueryRow(ctx, `SELECT `+appCols+` FROM apps WHERE package_name=?1`, pkg))
 }
 
-// UpdateApp stores the descriptive fields; package name and version stay.
+// UpdateApp stores the descriptive fields; package name and version stay. What
+// is published counts as approved.
 func (s *Store) UpdateApp(ctx context.Context, a App) (App, error) {
-	return scanApp(s.Pool.QueryRow(ctx, `UPDATE apps SET display_name=?2, developer_name=?3, description=?4, category=?5, icon_url=?6, hero_url=?7, published=?8, metadata=?9
+	return scanApp(s.Pool.QueryRow(ctx, `UPDATE apps SET display_name=?2, developer_name=?3, description=?4, category=?5, icon_url=?6, hero_url=?7, published=?8, metadata=?9, review=CASE WHEN ?8 THEN 'approved' ELSE review END
 		WHERE id=?1 RETURNING `+appCols, a.ID, a.DisplayName, a.DeveloperName, a.Description, a.Category, a.IconURL, a.HeroURL, a.Published, a.Metadata))
 }
 
@@ -567,11 +571,11 @@ func (s *Store) SetAppBinary(ctx context.Context, appID, version string, version
 	return err
 }
 
-const binaryCols = `id, app_id, package_name, version, version_code, size, sha256, blob_path, created_at`
+const binaryCols = `id, app_id, package_name, version, version_code, size, sha256, blob_path, created_at, notes, uploaded_by`
 
 func scanBinary(row database.Row) (Binary, error) {
 	var b Binary
-	err := row.Scan(&b.ID, &b.AppID, &b.PackageName, &b.Version, &b.VersionCode, &b.Size, &b.SHA256, &b.BlobPath, &b.CreatedAt)
+	err := row.Scan(&b.ID, &b.AppID, &b.PackageName, &b.Version, &b.VersionCode, &b.Size, &b.SHA256, &b.BlobPath, &b.CreatedAt, &b.Notes, &b.UploadedBy)
 	if errors.Is(err, sql.ErrNoRows) {
 		return b, ErrNotFound
 	}
@@ -586,16 +590,17 @@ func (s *Store) CreateBinary(ctx context.Context, b Binary) (Binary, error) {
 		}
 		b.ID = id
 	}
-	return scanBinary(s.Pool.QueryRow(ctx, `INSERT INTO binaries(id, app_id, package_name, version, version_code, size, sha256, blob_path)
-		VALUES(?1,?2,?3,?4,?5,?6,?7,?8) RETURNING `+binaryCols, b.ID, b.AppID, b.PackageName, b.Version, b.VersionCode, b.Size, b.SHA256, b.BlobPath))
+	return scanBinary(s.Pool.QueryRow(ctx, `INSERT INTO binaries(id, app_id, package_name, version, version_code, size, sha256, blob_path, notes, uploaded_by)
+		VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10) RETURNING `+binaryCols, b.ID, b.AppID, b.PackageName, b.Version, b.VersionCode, b.Size, b.SHA256, b.BlobPath, b.Notes, b.UploadedBy))
 }
 
 func (s *Store) BinaryByID(ctx context.Context, id string) (Binary, error) {
 	return scanBinary(s.Pool.QueryRow(ctx, `SELECT `+binaryCols+` FROM binaries WHERE id=?1`, id))
 }
 
+// LatestBinary is the build that everybody gets who isn't testing.
 func (s *Store) LatestBinary(ctx context.Context, appID string) (Binary, error) {
-	return scanBinary(s.Pool.QueryRow(ctx, `SELECT `+binaryCols+` FROM binaries WHERE app_id=?1 ORDER BY created_at DESC LIMIT 1`, appID))
+	return scanBinary(s.Pool.QueryRow(ctx, `SELECT `+binaryCols+` FROM binaries WHERE id=(SELECT latest_binary_id FROM apps WHERE id=?1)`, appID))
 }
 
 func (s *Store) CreateAsset(ctx context.Context, a AppAsset) (AppAsset, error) {
@@ -645,6 +650,7 @@ func (s *Store) TouchEntitlement(ctx context.Context, userID, appID string) erro
 	return err
 }
 
+// ListEntitlements gives each app with the build of the user's release channel.
 func (s *Store) ListEntitlements(ctx context.Context, userID string) ([]Entitlement, error) {
 	rows, err := s.Pool.Query(ctx, `SELECT e.app_id, e.source, e.active, e.granted_at, e.last_used_at, `+
 		`a.id, a.package_name, a.display_name, a.developer_name, a.description, a.category, a.icon_url, a.hero_url, a.version, a.version_code, a.latest_binary_id, a.published, a.metadata, a.created_at, a.updated_at
@@ -669,14 +675,18 @@ func (s *Store) ListEntitlements(ctx context.Context, userID string) ([]Entitlem
 			e.App.Metadata = json.RawMessage("{}")
 		}
 		e.UserID = userID
-		if e.App.LatestBinaryID != "" {
-			if b, err := s.BinaryByID(ctx, e.App.LatestBinaryID); err == nil {
-				e.Binary = &b
-			}
-		}
 		out = append(out, e)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	for i := range out {
+		if out[i].App, err = s.AppFor(ctx, out[i].App, userID); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 func (s *Store) UserHasEntitlement(ctx context.Context, userID, appID string) (bool, error) {

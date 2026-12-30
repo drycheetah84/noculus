@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"time"
+
+	"github.com/quest-private/meta-backend/internal/database"
 )
 
 // CreateAppSession is CreateSession for a token issued to one application.
@@ -107,4 +109,34 @@ func (s *Store) AppOwners(ctx context.Context, app string) (map[string]bool, err
 		out[id] = true
 	}
 	return out, rows.Err()
+}
+
+// AppIDsOf is the set of apps somebody has.
+func (s *Store) AppIDsOf(ctx context.Context, user string) (map[string]bool, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT app_id FROM entitlements WHERE user_id=?1 AND active`, user)
+	l, err := collect(rows, err, func(r database.Row) (id string, err error) { return id, r.Scan(&id) })
+	out := map[string]bool{}
+	for _, id := range l {
+		out[id] = true
+	}
+	return out, err
+}
+
+// SetRecordStatus changes the status of a record and nothing else.
+func (s *Store) SetRecordStatus(ctx context.Context, kind, id, status string) error {
+	return s.execOne(ctx, `UPDATE records SET status=?3, updated_at=now() WHERE kind=?1 AND id=?2`, kind, id, status)
+}
+
+// SetRecordReply stores the developer's answer to a review, "" removes it. The
+// review keeps its date.
+func (s *Store) SetRecordReply(ctx context.Context, id, reply string, at int64) error {
+	if reply == "" {
+		return s.execOne(ctx, `UPDATE records SET data=json_remove(data,'$.reply','$.replied_at') WHERE kind='app_review' AND id=?1`, id)
+	}
+	return s.execOne(ctx, `UPDATE records SET data=json_set(data,'$.reply',?2,'$.replied_at',?3) WHERE kind='app_review' AND id=?1`, id, reply, at)
+}
+
+func (s *Store) ForgetAppRequest(ctx context.Context, user, app string) error {
+	_, err := s.Pool.Exec(ctx, `DELETE FROM records WHERE kind='app_request' AND user_id=?1 AND subject=?2`, user, app)
+	return err
 }

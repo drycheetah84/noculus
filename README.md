@@ -55,9 +55,15 @@ go build ./cmd/meta-server
 
 ## Website
 
-The server's own address (`META_PUBLIC_BASE_URL`) opens the Noculus site: store, library, headsets with remote install, and sign-up. People use the same account as in the headset.
+The server's own address (`META_PUBLIC_BASE_URL`) opens the Noculus site. People use the same account as in the headset.
 
-To run it, sign in, open `/manage` and enter `META_ADMIN_TOKEN` once; your account is an administrator from then on. **Manage** adds apps by APK (package, version and version code are read from the file), edits their pages and pictures, publishes them and hands them out. New apps stay hidden until you publish them. Pictures can be PNG or JPEG.
+- **Store, Library, Headsets:** app pages, ratings and reviews, remote install, headset codes
+- **People, Messages, Notifications, Photos:** follow each other, start parties, chat, see and share what the headset synced
+- **Settings:** profile, privacy, password, signed-in devices
+- **Developer:** everybody can upload an app and run it: builds, release channels with testers, store page, who has it, replies to reviews, achievements, leaderboards, add-ons, destinations, statistics, team. An app is visible to its team and testers only until an administrator approves it. After that, new builds on LIVE go out without another review
+- **Manage** (administrators): all apps, the review queue, accounts, reports, system updates, requests the server couldn't answer
+
+To run it, sign in, open `/manage` and enter `META_ADMIN_TOKEN` once; your account is an administrator from then on. Package, version and version code are read from the APK. Packages that belong to the system (`com.oculus.*` and so on) can only be uploaded by administrators. Files go up in pieces, so a proxy with a limit per request, such as a Cloudflare tunnel, doesn't get in the way.
 
 The page and its files are in `internal/httpapi/site/` and are built into the binary; there is no build step. Its session cookie can't be read by scripts and only counts together with a header that other websites can't send. The store pages follow the layout of Meta's web store, under the Noculus name and logo. The typeface is Figtree, icons are Lucide; see `licenses.txt`.
 

@@ -240,9 +240,9 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 			writeAPIError(w, http.StatusBadRequest, "body is required", "BadRequest", 400)
 			return
 		}
-		id, err := s.Store.AddMessage(ctx, group, p.User.ID, clip(req.Body, 5000), "")
+		id, err := s.Graph.Say(ctx, *p.User, group, req.Body)
 		if err != nil {
-			s.fail(w, r, err)
+			s.webFail(w, r, err)
 			return
 		}
 		writeJSON(w, http.StatusCreated, map[string]any{"id": id})

@@ -28,7 +28,8 @@ const (
 )
 
 func (s *Server) siteRoutes(mux *http.ServeMux) {
-	for _, p := range []string{"/{$}", "/store/{id}", "/library", "/headsets", "/signin", "/manage", "/manage/{id}"} {
+	for _, p := range []string{"/{$}", "/store/{id}", "/library", "/headsets", "/signin", "/people", "/people/{name}", "/chats", "/chats/{id}", "/photos", "/notifications", "/settings",
+		"/developer", "/developer/{id}", "/developer/{id}/{part}", "/manage", "/manage/{part}"} {
 		mux.HandleFunc("GET "+p, s.handleSitePage)
 	}
 	mux.HandleFunc("GET /site/{file}", s.handleSiteFile)
@@ -44,6 +45,9 @@ func (s *Server) siteRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /web/library", s.webLibrary)
 	mux.HandleFunc("GET /web/headsets", s.webHeadsets)
 	s.siteAdminRoutes(mux)
+	s.sitePeopleRoutes(mux)
+	s.siteDevRoutes(mux)
+	s.siteManageRoutes(mux)
 }
 
 func (s *Server) secureSite(r *http.Request) bool {
@@ -286,7 +290,11 @@ func (s *Server) webApp(w http.ResponseWriter, r *http.Request) {
 	if err == nil && u != nil {
 		own, err = s.Store.UserHasEntitlement(ctx, u.ID, a.ID)
 	}
-	if err == nil && !a.Published && !own {
+	open := []store.ReleaseChannel{}
+	if err == nil && !own { // public test channels work before the app is in the Store
+		open, err = s.webOpenChannels(ctx, a, u)
+	}
+	if err == nil && !a.Published && !own && len(open) == 0 && (u == nil || !u.IsAdmin) {
 		err = store.ErrNotFound
 	}
 	if err != nil {
@@ -294,11 +302,31 @@ func (s *Server) webApp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m, out := appMeta(a), webCard(a, own)
+	out["channel"], out["channels"] = store.Live, channelNames(open)
+	if !own && !a.Published && len(open) > 0 {
+		out["state"] = "test"
+	}
 	out["description"], out["package"], out["updated"] = a.Description, a.PackageName, a.UpdatedAt
 	for _, k := range []string{"screenshots", "trailer_url", "website_url", "support_url", "privacy_policy_url", "terms_url"} {
 		out[k] = m[k]
 	}
-	if b, err := s.Store.LatestBinary(ctx, a.ID); err == nil {
+	bin := a.LatestBinaryID
+	if own {
+		on, err := s.webChannels(ctx, a, u.ID, out)
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		bin = on.LatestBinaryID
+	} else if u != nil {
+		asked, err := s.Store.Records(ctx, "app_request", u.ID, a.ID, 1)
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		out["asked"] = len(asked) > 0
+	}
+	if b, err := s.Store.BinaryByID(ctx, bin); err == nil {
 		out["size"], out["updated"] = b.Size, b.CreatedAt
 		if own {
 			out["download"] = "/binaries/download/" + b.ID
@@ -320,19 +348,65 @@ func (s *Server) webApp(w http.ResponseWriter, r *http.Request) {
 			scores[score-1]++
 		}
 		title, text := asStringAny(v.Data["title"]), asStringAny(v.Data["description"])
+		if u != nil && v.UserID == u.ID {
+			out["my_review"] = map[string]any{"score": score, "title": title, "text": text}
+		}
 		if title == "" && text == "" || len(reviews) >= 30 {
 			continue
 		}
 		if _, ok := names[v.UserID]; !ok {
 			names[v.UserID] = s.userName(ctx, v.UserID)
 		}
-		reviews = append(reviews, map[string]any{"score": score, "title": title, "text": text, "by": names[v.UserID], "date": v.UpdatedAt})
+		reviews = append(reviews, map[string]any{"score": score, "title": title, "text": text, "by": names[v.UserID], "date": v.UpdatedAt, "reply": v.Data["reply"]})
 	}
 	out["reviews"], out["ratings"], out["scores"] = reviews, len(rs), scores
 	if len(rs) > 0 {
 		out["rating"] = float64(sum) / float64(len(rs))
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+func channelNames(cs []store.ReleaseChannel) []string {
+	out := []string{}
+	for _, c := range cs {
+		if c.BinaryID != "" {
+			out = append(out, c.Name)
+		}
+	}
+	return out
+}
+
+// webChannels adds the channels that an owner of the app can pick and returns
+// the app as they get it.
+func (s *Server) webChannels(ctx context.Context, a store.App, user string, out map[string]any) (store.App, error) {
+	cs, err := s.Store.UsableChannels(ctx, a.ID, user)
+	if err != nil {
+		return a, err
+	}
+	name, err := s.Store.ChannelOf(ctx, a.ID, user)
+	if err != nil {
+		return a, err
+	}
+	out["channel"], out["channels"] = name, channelNames(cs)
+	on, err := s.Store.AppOnChannel(ctx, a, name)
+	out["version"], out["installable"] = on.Version, on.LatestBinaryID != ""
+	return on, err
+}
+
+// webOpenChannels lists what somebody without the app may test.
+func (s *Server) webOpenChannels(ctx context.Context, a store.App, u *store.User) ([]store.ReleaseChannel, error) {
+	user := ""
+	if u != nil {
+		user = u.ID
+	}
+	cs, err := s.Store.UsableChannels(ctx, a.ID, user)
+	out := []store.ReleaseChannel{}
+	for _, c := range cs {
+		if c.BinaryID != "" {
+			out = append(out, c)
+		}
+	}
+	return out, err
 }
 
 func reviewScore(v any) int {

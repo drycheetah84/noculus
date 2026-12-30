@@ -4,14 +4,11 @@ import (
 	"bytes"
 	"crypto/subtle"
 	"encoding/hex"
-	"encoding/json"
-	"errors"
 	"image"
 	_ "image/jpeg"
 	_ "image/png"
 	"io"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"github.com/quest-private/meta-backend/internal/store"
@@ -20,12 +17,6 @@ import (
 func (s *Server) siteAdminRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /web/admin", s.webBecomeAdmin)
 	mux.HandleFunc("GET /web/admin/apps", s.webAdmin(s.webAdminApps))
-	mux.HandleFunc("GET /web/admin/apps/{id}", s.webAdmin(s.webAdminApp))
-	mux.HandleFunc("PATCH /web/admin/apps/{id}", s.webAdmin(s.adminUpdateApp))
-	mux.HandleFunc("PUT /web/admin/apps/{appId}/people/{id}", s.webAdmin(s.adminGrantEntitlement))
-	mux.HandleFunc("DELETE /web/admin/apps/{appId}/people/{id}", s.webAdmin(s.adminRevokeEntitlement))
-	mux.HandleFunc("POST /web/admin/apk", s.webAdmin(s.webUploadAPK))
-	mux.HandleFunc("POST /web/admin/images", s.webAdmin(s.webUploadImage))
 }
 
 // webAdmin lets administrators signed in to the website through. Tokens of
@@ -83,107 +74,9 @@ func (s *Server) webAdminApps(w http.ResponseWriter, r *http.Request) {
 	}
 	out := []map[string]any{}
 	for _, a := range apps {
-		c := webCard(a, false)
-		c["published"], c["package"], c["system"] = a.Published, a.PackageName, appMeta(a)["system_update"] == true
-		out = append(out, c)
+		out = append(out, devCard(a, "owner"))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"apps": out})
-}
-
-func (s *Server) webAdminApp(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	a, err := s.Store.AppByID(ctx, r.PathValue("id"))
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	users, err := s.Store.ListUsers(ctx, 500)
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	has, err := s.Store.AppOwners(ctx, a.ID)
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	people := []map[string]any{}
-	for _, u := range users {
-		if !u.Disabled {
-			people = append(people, map[string]any{"id": u.ID, "name": u.DisplayName, "username": u.Username, "has": has[u.ID]})
-		}
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"app": a, "people": people})
-}
-
-// webUploadAPK takes an APK as the request body. A package that isn't in the
-// catalogue yet becomes a new, unpublished app.
-func (s *Server) webUploadAPK(w http.ResponseWriter, r *http.Request) {
-	ctx, by := r.Context(), s.webUser(r)
-	r.Body = http.MaxBytesReader(w, r.Body, s.Cfg.MaxUploadBytes)
-	sha, size, rel, err := s.Blob.Save(r.Body)
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	f, _, err := s.Blob.Open(rel)
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	defer f.Close()
-	kept := false
-	defer func() {
-		if !kept { // hand the refused file to the blob collector
-			_, _ = s.Store.PutRecord(ctx, store.Record{ID: "release:" + sha, Kind: "blob_release", Subject: sha, Data: map[string]any{"path": rel}}, 0)
-		}
-	}()
-	info, err := readAPK(f, size)
-	if err != nil {
-		writeAPIError(w, http.StatusBadRequest, "This file isn't a complete APK.", "BadRequest", 400)
-		return
-	}
-	a, err := s.Store.AppByPackage(ctx, info.Package)
-	fresh := errors.Is(err, store.ErrNotFound)
-	if err != nil && !fresh {
-		s.fail(w, r, err)
-		return
-	}
-	if want := r.URL.Query().Get("app"); want != "" && a.ID != want {
-		writeAPIError(w, http.StatusConflict, "This APK is "+info.Package+", which is a different app.", "Conflict", 409)
-		return
-	}
-	if fresh {
-		name := info.Label
-		if name == "" {
-			name = info.Package[strings.LastIndexByte(info.Package, '.')+1:]
-		}
-		a, err = s.Store.CreateApp(ctx, store.App{PackageName: info.Package, DisplayName: name, Category: "Games", Metadata: json.RawMessage("{}")})
-	}
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	if a.LatestBinaryID != "" && info.VersionCode <= a.VersionCode {
-		writeAPIError(w, http.StatusConflict, "Headsets only install newer versions. Build this one with a higher version code than the current one.", "Conflict", 409)
-		return
-	}
-	version := info.Version
-	if version == "" {
-		version = "Build " + strconv.FormatInt(info.VersionCode, 10)
-	}
-	b, err := s.Store.CreateBinary(ctx, store.Binary{AppID: a.ID, PackageName: a.PackageName, Version: version, VersionCode: info.VersionCode, Size: size, SHA256: sha, BlobPath: rel})
-	if err == nil {
-		kept = true
-		err = s.Store.SetAppBinary(ctx, a.ID, version, info.VersionCode, b.ID)
-	}
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	detail, _ := json.Marshal(map[string]any{"binary_id": b.ID, "sha256": sha, "size": size})
-	s.Store.Audit(ctx, by.ID, "binary.upload", a.ID, detail)
-	writeJSON(w, http.StatusCreated, map[string]any{"id": a.ID, "new": fresh, "version": version})
 }
 
 const maxPicture = 10 << 20

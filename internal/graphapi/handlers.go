@@ -227,6 +227,9 @@ func (s *Service) allAppItems(ctx context.Context, userID string) ([]any, error)
 	out := make([]any, 0, len(apps))
 	for _, a := range apps {
 		var bin *store.Binary
+		if mine, err := s.Store.AppFor(ctx, a, userID); err == nil {
+			a = mine
+		}
 		if a.LatestBinaryID != "" {
 			if b, err := s.Store.BinaryByID(ctx, a.LatestBinaryID); err == nil {
 				bin = &b
