@@ -60,6 +60,18 @@ func bridgeSecret() string {
 	return strings.ToLower(base32.StdEncoding.EncodeToString(b))
 }
 
+// near is whether a computer in the same network has a bridge open.
+func (l *bridges) near(ip string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, b := range l.all {
+		if sameHome(b.ip, ip) {
+			return true
+		}
+	}
+	return false
+}
+
 // find returns the live bridge of a secret, as its computer or its helper.
 func (l *bridges) find(secret string, host bool) *bridge {
 	h := sha256.Sum256([]byte(secret))

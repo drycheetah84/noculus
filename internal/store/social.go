@@ -353,15 +353,76 @@ func (s *Store) RemoveGroupMember(ctx context.Context, group, user string) error
 // ---------- messages ----------
 
 func (s *Store) AddMessage(ctx context.Context, group, sender, body, sticker string) (int64, error) {
-	var id int64
-	err := database.InTx(ctx, s.Pool, func(tx *database.Tx) error {
-		if err := tx.QueryRow(ctx, `INSERT INTO social_messages(group_id,sender,body,sticker_id) VALUES(?1,?2,?3,?4) RETURNING id`, group, sender, body, sticker).Scan(&id); err != nil {
+	id, _, err := s.AddMessageOnce(ctx, group, sender, body, sticker, "")
+	return id, err
+}
+
+// AddMessageOnce does nothing if the sender's client already sent a message
+// with this id, and then returns the first one.
+func (s *Store) AddMessageOnce(ctx context.Context, group, sender, body, sticker, client string) (id int64, added bool, err error) {
+	if client != "" {
+		err := s.Pool.QueryRow(ctx, `SELECT id FROM social_messages WHERE sender=?1 AND client_id=?2`, sender, client).Scan(&id)
+		if err == nil || !errors.Is(err, sql.ErrNoRows) {
+			return id, false, err
+		}
+	}
+	err = database.InTx(ctx, s.Pool, func(tx *database.Tx) error {
+		if err := tx.QueryRow(ctx, `INSERT INTO social_messages(group_id,sender,body,sticker_id,client_id) VALUES(?1,?2,?3,?4,?5) RETURNING id`, group, sender, body, sticker, client).Scan(&id); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, `UPDATE social_group_members SET last_read=?3 WHERE group_id=?1 AND user_id=?2`, group, sender, id)
 		return err
 	})
-	return id, err
+	return id, err == nil, err
+}
+
+// SyncMessage is a message with the id that its sender's client gave it.
+type SyncMessage struct {
+	Message
+	Client string
+}
+
+// SyncMessages returns the last messages of a group, oldest first, and leaves
+// them unread.
+func (s *Store) SyncMessages(ctx context.Context, group string, limit int) ([]SyncMessage, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT * FROM (SELECT m.id, u.oculus_id, m.body, m.sticker_id, m.created_at, m.client_id FROM social_messages m JOIN users u ON u.id=m.sender WHERE m.group_id=?1 ORDER BY m.id DESC LIMIT ?2) ORDER BY 1`, group, limit)
+	return collect(rows, err, func(r database.Row) (m SyncMessage, err error) {
+		return m, r.Scan(&m.ID, &m.Sender, &m.Body, &m.StickerID, &m.CreatedAt, &m.Client)
+	})
+}
+
+// ReadTimes says until when each member of a group has read it, by Oculus ID.
+func (s *Store) ReadTimes(ctx context.Context, group string) (map[string]time.Time, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT u.oculus_id, x.created_at FROM social_group_members m JOIN users u ON u.id=m.user_id
+		JOIN social_messages x ON x.id=(SELECT max(id) FROM social_messages WHERE group_id=m.group_id AND id<=m.last_read) WHERE m.group_id=?1`, group)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]time.Time{}
+	for rows.Next() {
+		var id string
+		var t time.Time
+		if err := rows.Scan(&id, &t); err != nil {
+			return nil, err
+		}
+		out[id] = t
+	}
+	return out, rows.Err()
+}
+
+// ChatState changes when something in the user's chats does: the last message
+// and a number for what was read and who is there.
+func (s *Store) ChatState(ctx context.Context, user string) (last int64, rest string, err error) {
+	err = s.Pool.QueryRow(ctx, `SELECT COALESCE((SELECT max(x.id) FROM social_messages x JOIN social_group_members m ON m.group_id=x.group_id WHERE m.user_id=?1 AND m.role IN ('admin','member')),0),
+		(SELECT count(*)||'.'||COALESCE(sum(o.last_read),0) FROM social_group_members m JOIN social_group_members o ON o.group_id=m.group_id AND o.role IN ('admin','member') WHERE m.user_id=?1 AND m.role IN ('admin','member'))`, user).Scan(&last, &rest)
+	return last, rest, err
+}
+
+// ReadUntil marks what a member has seen up to a time as read.
+func (s *Store) ReadUntil(ctx context.Context, group, user string, t time.Time) error {
+	_, err := s.Pool.Exec(ctx, `UPDATE social_group_members SET last_read=max(last_read, COALESCE((SELECT max(id) FROM social_messages WHERE group_id=?1 AND created_at<=?3),0)) WHERE group_id=?1 AND user_id=?2`, group, user, t)
+	return err
 }
 
 type Message struct {

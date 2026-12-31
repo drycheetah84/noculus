@@ -34,7 +34,7 @@ func TestBridge(t *testing.T) {
 		t.Fatal(r)
 	}
 	w.want(404, w.call("GET", "/bridge/result/"+id, code, nil))
-	w.want(503, w.call("POST", "/messaging/lightspeed/request?access_token="+w.ta, "", map[string]any{"a": w.ta}))
+	w.want(400, w.call("POST", "/messaging/lightspeed/request?access_token="+w.ta, "", map[string]any{"a": w.ta}))
 	if r := w.want(200, w.call("GET", "/bridge/notes", code, nil)); len(r.j["notes"].([]any)) != 1 || strings.Contains(string(r.raw), w.ta) {
 		t.Fatal(string(r.raw))
 	}

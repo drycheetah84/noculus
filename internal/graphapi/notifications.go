@@ -149,9 +149,14 @@ func (s *Service) nameOf(ctx context.Context, id string) string {
 
 // send adds a message to a chat and tells the others.
 func (s *Service) send(ctx context.Context, g store.Group, from, body, sticker string) (int64, error) {
-	id, err := s.Store.AddMessage(ctx, g.ID, from, body, sticker)
-	if err != nil {
-		return 0, err
+	return s.sendOnce(ctx, g, from, body, sticker, "")
+}
+
+// sendOnce tells a message from its repetition by the id that the client gave it.
+func (s *Service) sendOnce(ctx context.Context, g store.Group, from, body, sticker, client string) (int64, error) {
+	id, added, err := s.Store.AddMessageOnce(ctx, g.ID, from, body, sticker, client)
+	if err != nil || !added {
+		return id, err
 	}
 	us, err := s.Store.GroupUsers(ctx, g.ID, "admin", "member")
 	if err != nil {

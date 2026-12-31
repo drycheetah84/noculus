@@ -1,12 +1,18 @@
 package httpapi
 
 import (
+	"bytes"
+	"encoding/json"
+	"errors"
 	"io"
+	"mime"
 	"net"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/quest-private/meta-backend/internal/graphapi"
 )
 
 // The headset's own chat screen (SocialPlatform) keeps its messages in a
@@ -20,11 +26,60 @@ func (s *Server) chatSync(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, "the request can't be read", "BadRequest", 400)
 		return
 	}
-	s.chatNotes.add(r, s.requestToken(r), body)
-	writeAPIError(w, http.StatusServiceUnavailable, "not available yet", "Unavailable", 2)
+	if ip := clientIP(r); s.bridges.near(ip) {
+		s.chatNotes.add(r, s.requestToken(r), body)
+	}
+	p := s.authed(w, r, true)
+	if p == nil {
+		return
+	}
+	var in struct {
+		Tasks []graphapi.ChatTask `json:"tasks"`
+	}
+	kind, payload := chatForm(r.Header.Get("Content-Type"), body)
+	if err := json.Unmarshal(payload, &in); err != nil || kind != "3" {
+		s.Log.Info("unknown request of the chat engine", "type", kind)
+		writeAPIError(w, http.StatusBadRequest, "not a request of the chat engine", "BadRequest", 400)
+		return
+	}
+	out, err := s.Graph.SyncChats(r.Context(), *p.User, in.Tasks)
+	if errors.Is(err, graphapi.ChatProblem) {
+		writeAPIError(w, http.StatusBadRequest, "not a request of the chat engine", "BadRequest", 400)
+		return
+	}
+	if err != nil {
+		if r.Context().Err() == nil {
+			s.fail(w, r, err)
+		}
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	_, _ = w.Write(out)
 }
 
-// chatNotes keeps the last requests for whoever has a bridge open in the same
+// chatForm reads the two fields of the engine's form. The form's end lacks the
+// closing "--", so Go's reader reports an error after the last field.
+func chatForm(contentType string, body []byte) (kind string, payload []byte) {
+	_, p, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		return "", nil
+	}
+	for _, part := range bytes.Split(append([]byte("\r\n"), body...), []byte("\r\n--"+p["boundary"])) {
+		head, value, ok := bytes.Cut(part, []byte("\r\n\r\n"))
+		if !ok {
+			continue
+		}
+		switch {
+		case bytes.Contains(head, []byte(`name="request_type"`)):
+			kind = string(value)
+		case bytes.Contains(head, []byte(`name="request_payload"`)):
+			payload = value
+		}
+	}
+	return kind, payload
+}
+
+// chatNotes keeps the last requests, and only for whoever has a bridge open in the same
 // network, to find out what the engine sends. Sign-in tokens are left out.
 type chatNotes struct {
 	mu   sync.Mutex
