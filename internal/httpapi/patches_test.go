@@ -20,9 +20,10 @@ func TestPatches(t *testing.T) {
 	}
 	w.s.Cfg.PatchHosts = "graph.oculus.com=gro.fluxless.net, meta.graph.meta.com=metagr.fluxless.net"
 	w.s.Cfg.PatchStrings = "Metacam:facebook.com=fluxless.net"
+	w.s.Cfg.PatchBundles = "com.meta.quest:gateway.facebook.com=gateway.fluxless.net"
 	r := w.call("GET", "/patches.json", "", nil)
 	var p patcher.Patches
-	if err := json.Unmarshal(r.raw, &p); err != nil || r.code != 200 || p.Check() != nil || len(p.Hosts) != 2 || p.Strings["Metacam"]["facebook.com"] != "fluxless.net" || p.Keys[metaEurekaKey] != string(w.s.PKI.ServerPubPEM) {
+	if err := json.Unmarshal(r.raw, &p); err != nil || r.code != 200 || p.Check() != nil || len(p.Hosts) != 2 || p.Strings["Metacam"]["facebook.com"] != "fluxless.net" || p.Bundles["com.meta.quest"]["gateway.facebook.com"] != "gateway.fluxless.net" || p.Keys[metaEurekaKey] != string(w.s.PKI.ServerPubPEM) {
 		t.Fatalf("%d %s %v", r.code, r.raw, err)
 	}
 	w.s.Cfg.DataDir = t.TempDir()

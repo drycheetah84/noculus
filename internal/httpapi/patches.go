@@ -17,7 +17,8 @@ var metaEurekaKey string
 
 // handlePatches tells noculus-patcher what to change so that a headset uses
 // this server. META_PATCH_HOSTS lists the names, old=new, with commas;
-// META_PATCH_STRINGS single strings of an app, App:old=new.
+// META_PATCH_STRINGS single strings of an app, App:old=new, and
+// META_PATCH_BUNDLES names in an APEX that is only changed on request.
 func (s *Server) handlePatches(w http.ResponseWriter, r *http.Request) {
 	p := patcher.Patches{Format: patcher.PatchFormat, Hosts: map[string]string{}, Keys: map[string]string{metaEurekaKey: string(s.PKI.ServerPubPEM)}}
 	for _, pair := range strings.Split(s.Cfg.PatchHosts, ",") {
@@ -25,24 +26,27 @@ func (s *Server) handlePatches(w http.ResponseWriter, r *http.Request) {
 			p.Hosts[from] = to
 		}
 	}
-	for _, one := range strings.Split(s.Cfg.PatchStrings, ",") {
-		app, pair, _ := strings.Cut(strings.TrimSpace(one), ":")
-		if from, to, ok := strings.Cut(pair, "="); ok {
-			if p.Strings == nil {
-				p.Strings = map[string]map[string]string{}
-			}
-			if p.Strings[app] == nil {
-				p.Strings[app] = map[string]string{}
-			}
-			p.Strings[app][from] = to
-		}
-	}
+	p.Strings, p.Bundles = patchLists(s.Cfg.PatchStrings), patchLists(s.Cfg.PatchBundles)
 	if err := p.Check(); err != nil {
 		writeAPIError(w, http.StatusNotFound, err.Error(), "NotFound", 404)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-cache")
 	writeJSON(w, http.StatusOK, p)
+}
+
+func patchLists(text string) map[string]map[string]string {
+	out := map[string]map[string]string{}
+	for _, one := range strings.Split(text, ",") {
+		app, pair, _ := strings.Cut(strings.TrimSpace(one), ":")
+		if from, to, ok := strings.Cut(pair, "="); ok {
+			if out[app] == nil {
+				out[app] = map[string]string{}
+			}
+			out[app][from] = to
+		}
+	}
+	return out
 }
 
 var downloads = map[string]bool{

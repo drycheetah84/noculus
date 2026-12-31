@@ -210,6 +210,12 @@ func avbKey(k *rsa.PublicKey) []byte {
 	return append(out, rr.FillBytes(make([]byte, size))...)
 }
 
+// parseAVBKey reads what avbKey wrote.
+func parseAVBKey(b []byte) *rsa.PublicKey {
+	size := int(be.Uint32(b)) / 8
+	return &rsa.PublicKey{N: new(big.Int).SetBytes(b[8 : 8+size]), E: 65537}
+}
+
 // reseal rebuilds the hash tree of a changed partition and stores the new root
 // in meta and in the partition's own description.
 func reseal(f *os.File, name string, meta *vbmeta) error {

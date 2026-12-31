@@ -96,10 +96,10 @@ type chatNote struct {
 
 func (n *chatNotes) add(r *http.Request, token string, body []byte) {
 	hide := func(s string) string {
-		if token == "" {
-			return s
+		if token != "" {
+			s = strings.ReplaceAll(s, token, "TOKEN")
 		}
-		return strings.ReplaceAll(s, token, "TOKEN")
+		return hideTokens(s)
 	}
 	h := map[string][]string{}
 	for k, v := range r.Header {
@@ -120,9 +120,9 @@ func (n *chatNotes) add(r *http.Request, token string, body []byte) {
 	u.RawQuery = q.Encode()
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	n.last = append(n.last, chatNote{clientIP(r), time.Now(), r.Method + " " + u.String(), h, []byte(hide(string(body[:min(len(body), 32<<10)])))})
-	if len(n.last) > 16 {
-		n.last = n.last[len(n.last)-16:]
+	n.last = append(n.last, chatNote{clientIP(r), time.Now(), r.Method + " " + r.Host + hide(u.String()), h, []byte(hide(string(body[:min(len(body), 32<<10)])))})
+	if len(n.last) > 40 {
+		n.last = n.last[len(n.last)-40:]
 	}
 }
 

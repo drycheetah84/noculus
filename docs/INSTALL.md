@@ -90,6 +90,10 @@ When we add another address, headsets have to be installed again to use it. Down
 | "Your server can't be reached" in the phone app | Check that the headset's Wi-Fi has internet, then start `flash` again with a fresh download of the tool |
 | Chats stay empty | Meta's chat screen doesn't work yet. Open [noculus.fluxless.net/chats](https://noculus.fluxless.net/chats) in the headset's browser |
 
+## Experimental: `-presence`
+
+`noculus-patcher -presence -out OTHER-FOLDER flash` also changes the system bundle behind online status, parties and calls, so that it asks Noculus. **It has no benefit for you yet**: the server only writes down what the service asks. The bundle is signed with a new key, and if Android refuses it, the headset may not start until you flash other images from the bootloader. Only use it if you know how to do that, and keep the folder of the images that work.
+
 ## Let somebody help you
 
 `noculus-patcher bridge` lets one person look at the connected headset over the internet, without opening your computer to them. It shows a code; whoever you give it to can read the headset's state, log and app list until you close the window. The log can contain private things.

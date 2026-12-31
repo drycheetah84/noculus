@@ -109,6 +109,9 @@ func Build(o *OTA, p *Patches, dir string, say func(string), progress func(done,
 		}
 		keys += n
 	}
+	if len(p.Bundles) > 0 && !strings.Contains(report.String(), ".apex!") {
+		return errors.New("this build doesn't have the system bundle to change. Nothing was made")
+	}
 	if keys == 0 {
 		return errors.New("Meta's server key isn't in this build, so its headsets wouldn't trust the server. Nothing was made")
 	}

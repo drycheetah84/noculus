@@ -44,6 +44,7 @@ func main() {
 	server := flag.String("server", "https://noculus.fluxless.net", "address of the Noculus server")
 	ota := flag.String("ota", "", "use an update file you already have")
 	out := flag.String("out", "", "folder for the images (default noculus-BUILD)")
+	flag.BoolVar(&presence, "presence", false, "EXPERIMENTAL: also change the system bundle for online status and calls. If the headset doesn't start, you have to flash other images from the bootloader")
 	list := flag.Bool("list", false, "list the builds in the archive")
 	flag.Usage = func() {
 		fmt.Fprintf(flag.CommandLine.Output(), "Usage:\n  %[1]s [options] flash     make the images for the connected headset and install them\n  %[1]s [options] restore   put the stock system back\n  %[1]s [options] bridge    let somebody help you with the connected headset\n  %[1]s [options] BUILD     only make the images\n\nBUILD is what this prints:\n  adb shell getprop ro.build.version.incremental\n\n", filepath.Base(os.Args[0]))
@@ -168,6 +169,9 @@ func makeImages(p *patcher.Patches, where, build, out string) error {
 	return nil
 }
 
+// presence is whether to change the bundles that are only done on request.
+var presence bool
+
 func fetchPatches(server string) (*patcher.Patches, error) {
 	if u, err := url.Parse(server); err != nil || u.Scheme != "https" && u.Hostname() != "127.0.0.1" && u.Hostname() != "localhost" {
 		return nil, fmt.Errorf("the server's address must start with https://")
@@ -179,6 +183,11 @@ func fetchPatches(server string) (*patcher.Patches, error) {
 	p := &patcher.Patches{}
 	if err := json.Unmarshal(b, p); err != nil {
 		return nil, fmt.Errorf("can't read the patches: %w", err)
+	}
+	if !presence {
+		p.Bundles = nil
+	} else if len(p.Bundles) == 0 {
+		return nil, errors.New("the server has nothing for --presence")
 	}
 	return p, p.Check()
 }

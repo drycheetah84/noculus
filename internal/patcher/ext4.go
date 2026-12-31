@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"strings"
 )
 
 const block = 4096
@@ -106,8 +107,8 @@ func (im *image) read(node []byte) ([]byte, []extent, error) {
 	return b[:size], ex, nil
 }
 
-// apks calls fn for every app package, in order of its path.
-func (im *image) apks(fn func(path string, node int) error) error {
+// files calls fn for every file with this ending, in order of its path.
+func (im *image) files(ending string, fn func(path string, node int) error) error {
 	found := map[string]int{}
 	var walk func(path string, n, depth int) error
 	walk = func(path string, n, depth int) error {
@@ -136,7 +137,7 @@ func (im *image) apks(fn func(path string, node int) error) error {
 				if err := walk(path+"/"+name, child, depth+1); err != nil {
 					return err
 				}
-			} else if kind == 1 && len(name) > 4 && name[len(name)-4:] == ".apk" {
+			} else if kind == 1 && len(name) > len(ending) && strings.HasSuffix(name, ending) {
 				found[path+"/"+name] = child
 			}
 		}
@@ -232,7 +233,7 @@ func patchImage(f *os.File, p *Patches) (done []Result, skipped []Skipped, err e
 	if err = im.owners(); err != nil {
 		return nil, nil, err
 	}
-	err = im.apks(func(path string, n int) error {
+	err = im.files(".apk", func(path string, n int) error {
 		if skipApp(path) {
 			return nil
 		}
@@ -259,5 +260,9 @@ func patchImage(f *os.File, p *Patches) (done []Result, skipped []Skipped, err e
 		done = append(done, Result{path, c})
 		return nil
 	})
-	return done, skipped, err
+	if err != nil {
+		return done, skipped, err
+	}
+	in, err := im.bundles(p)
+	return append(done, in...), skipped, err
 }

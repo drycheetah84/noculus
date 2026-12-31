@@ -100,10 +100,53 @@ func PatchDex(b []byte, change func([]byte) []byte) (n int, err error) {
 	if moved {
 		d.renumber()
 	}
+	sign(b)
+	return n, nil
+}
+
+func sign(b []byte) {
 	sum := sha1.Sum(b[32:])
 	copy(b[12:], sum[:])
 	le.PutUint32(b[8:], adler32.Checksum(b[12:]))
-	return n, nil
+}
+
+// StripDebug takes the line numbers and variable names of stack traces out of
+// a dex file, so that it compresses better. Its size stays: zero bytes are
+// empty entries, and no method refers to them.
+func StripDebug(b []byte) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("dex: damaged file: %v", r)
+		}
+	}()
+	d := &dex{b: b, remap: make([]uint32, le.Uint32(b[56:]))}
+	for i := range d.remap {
+		d.remap[i] = uint32(i)
+	}
+	m := int(le.Uint32(b[52:]))
+	for i := 0; i < int(le.Uint32(b[m:])); i++ {
+		e := m + 4 + 12*i
+		kind, size := le.Uint16(b[e:]), int(le.Uint32(b[e+4:]))
+		if kind != 0x2001 && kind != 0x2003 {
+			continue
+		}
+		d.pos = int(le.Uint32(b[e+8:]))
+		start := d.pos
+		for j := 0; j < size; j++ {
+			if kind == 0x2001 {
+				d.pos = (d.pos + 3) &^ 3
+				clear(b[d.pos+8 : d.pos+12])
+				d.code()
+			} else {
+				d.debug()
+			}
+		}
+		if kind == 0x2003 {
+			clear(b[start:d.pos])
+		}
+	}
+	sign(b)
+	return nil
 }
 
 // lessMUTF8 orders like UTF-16 code units, as the format asks for. Only the

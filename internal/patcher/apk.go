@@ -17,13 +17,18 @@ type Patches struct {
 	Format int               `json:"format"`
 	Hosts  map[string]string `json:"hosts"` // server names, old to new
 	Keys   map[string]string `json:"keys"`  // public keys in PEM, old to new
-	// Whole strings in the code of one app (file name without .apk), for
-	// names that it puts together from parts.
+	// Whole strings in the code or libraries of one app (file name without
+	// .apk), for names that it puts together from parts.
 	Strings map[string]map[string]string `json:"strings,omitempty"`
+	// APEX files (name without .apex) that are only changed on request, with
+	// more server names for the apps in them.
+	Bundles map[string]map[string]string `json:"bundles,omitempty"`
+
+	squeeze bool // give up line numbers in stack traces if code doesn't fit
 }
 
 // PatchFormat changes when older tools would leave something out.
-const PatchFormat = 2
+const PatchFormat = 3
 
 // Check refuses lists that can't be put in place.
 func (p *Patches) Check() error {
@@ -35,6 +40,9 @@ func (p *Patches) Check() error {
 	}
 	lists := []map[string]string{p.Hosts, p.Keys}
 	for _, m := range p.Strings {
+		lists = append(lists, m)
+	}
+	for _, m := range p.Bundles {
 		lists = append(lists, m)
 	}
 	for _, m := range lists {
@@ -131,17 +139,19 @@ func (p *Patches) PatchAPK(name string, b []byte) (changed int, skipped []Skippe
 		case bundle:
 			n = p.hosts(data, true)
 		default:
-			n = p.hosts(data, false)
+			n = p.hosts(data, false) + p.library(app, data)
 		}
 		if n == 0 {
 			continue
 		}
 		size := len(data)
 		if f.method == 8 {
-			var z bytes.Buffer
-			w, _ := flate.NewWriter(&z, 9)
-			_, _ = w.Write(data)
-			_ = w.Close()
+			z := deflate(data)
+			if z.Len() > f.packed && dexFile && p.squeeze {
+				if z, err = squeeze(b[f.start:f.start+f.packed], data); err != nil {
+					return changed, skipped, fmt.Errorf("%s: %w", f.name, err)
+				}
+			}
 			if z.Len() > f.packed {
 				skipped = append(skipped, Skipped{name, f.name, "it doesn't fit after compressing"})
 				continue
@@ -169,6 +179,51 @@ func (p *Patches) PatchAPK(name string, b []byte) (changed int, skipped []Skippe
 		changed += n
 	}
 	return changed, skipped, nil
+}
+
+func deflate(b []byte) *bytes.Buffer {
+	z := &bytes.Buffer{}
+	w, _ := flate.NewWriter(z, 9)
+	_, _ = w.Write(b)
+	_ = w.Close()
+	return z
+}
+
+// squeeze compresses changed code to about the size it had, first without
+// giving anything up.
+func squeeze(old, data []byte) (*bytes.Buffer, error) {
+	z, err := repack(old, data)
+	if err == nil && len(z) > len(old) {
+		if err = StripDebug(data); err == nil {
+			z, err = repack(old, data)
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	back, err := io.ReadAll(flate.NewReader(bytes.NewReader(z)))
+	if err != nil || !bytes.Equal(back, data) {
+		return nil, errors.New("compressing went wrong")
+	}
+	return bytes.NewBuffer(z), nil
+}
+
+// library replaces an app's strings in native code, where each stands between
+// zero bytes.
+func (p *Patches) library(app string, b []byte) (n int) {
+	for from, to := range p.Strings[app] {
+		old := []byte("\x00" + from + "\x00")
+		for i := 0; ; i += len(old) - 1 {
+			j := bytes.Index(b[i:], old)
+			if j < 0 {
+				break
+			}
+			i += j
+			copy(b[i+1:], to)
+			n++
+		}
+	}
+	return n
 }
 
 type zipFile struct {

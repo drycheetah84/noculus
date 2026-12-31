@@ -31,6 +31,7 @@ type Config struct {
 	ClientIPHeader    string
 	PatchHosts        string
 	PatchStrings      string
+	PatchBundles      string
 }
 
 func Load() (Config, error) {
@@ -54,6 +55,7 @@ func Load() (Config, error) {
 		ClientIPHeader:    os.Getenv("META_CLIENT_IP_HEADER"),
 		PatchHosts:        os.Getenv("META_PATCH_HOSTS"),
 		PatchStrings:      os.Getenv("META_PATCH_STRINGS"),
+		PatchBundles:      os.Getenv("META_PATCH_BUNDLES"),
 	}
 	if c.AdminToken == "" {
 		return c, errors.New("META_ADMIN_TOKEN is required")

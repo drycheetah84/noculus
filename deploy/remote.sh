@@ -29,10 +29,14 @@ fi
 # Names that stand in for Meta's inside patched system apps: each has the length
 # of the one it replaces and sorts next to it.
 hosts='graph.oculus.com=gro.fluxless.net,graph.facebook.com=grafb.fluxless.net,meta.graph.meta.com=metagr.fluxless.net,realitylabs-graph.oculus.com=realitylabs-noc.fluxless.net,graph-fallback.oculus.com=graph-fallbk.fluxless.net,graph.facebook-hardware.com=graph-hardware.fluxless.net,rupload.facebook.com=rupload.fluxless.net'
-sed -i '/^META_PATCH_HOSTS=/d; /^META_PATCH_STRINGS=/d' .env
+sed -i '/^META_PATCH_HOSTS=/d; /^META_PATCH_STRINGS=/d; /^META_PATCH_BUNDLES=/d' .env
 echo "META_PATCH_HOSTS=$hosts" >> .env
 # Metacam puts "rupload." and "facebook.com" together itself.
-echo 'META_PATCH_STRINGS=Metacam:facebook.com=fluxless.net' >> .env
+# The chat's uploads come in chunks and also announce their length, which
+# Cloudflare refuses.
+echo 'META_PATCH_STRINGS=Metacam:facebook.com=fluxless.net,SocialPlatform:Content-Length=X-Content-Size' >> .env
+# Only for headsets flashed with --presence.
+echo 'META_PATCH_BUNDLES=com.meta.quest:gateway.facebook.com=gateway.fluxless.net' >> .env
 sed -i '/^META_REGISTRATION_CODE=/d' .env # sign-up is open now
 
 # The first install kept its data in PostgreSQL. Don't leave accounts behind there.
@@ -102,7 +106,7 @@ Y
 fi
 # One more name for each server of Meta's that patched apps ask for. The chat
 # engine puts "web." and the domain of graph.facebook.com together itself.
-names="$hosts,web.facebook.com=web.fluxless.net"
+names="$hosts,web.facebook.com=web.fluxless.net,gateway.facebook.com=gateway.fluxless.net"
 cp tunnel.yml tunnel.yml.old
 {
   sed -n '/^tunnel:/p; /^credentials-file:/p' tunnel.yml.old
