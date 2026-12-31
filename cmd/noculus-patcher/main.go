@@ -46,7 +46,7 @@ func main() {
 	out := flag.String("out", "", "folder for the images (default noculus-BUILD)")
 	list := flag.Bool("list", false, "list the builds in the archive")
 	flag.Usage = func() {
-		fmt.Fprintf(flag.CommandLine.Output(), "Usage:\n  %[1]s [options] flash     make the images for the connected headset and install them\n  %[1]s [options] restore   put the stock system back\n  %[1]s [options] BUILD     only make the images\n\nBUILD is what this prints:\n  adb shell getprop ro.build.version.incremental\n\n", filepath.Base(os.Args[0]))
+		fmt.Fprintf(flag.CommandLine.Output(), "Usage:\n  %[1]s [options] flash     make the images for the connected headset and install them\n  %[1]s [options] restore   put the stock system back\n  %[1]s [options] bridge    let somebody help you with the connected headset\n  %[1]s [options] BUILD     only make the images\n\nBUILD is what this prints:\n  adb shell getprop ro.build.version.incremental\n\n", filepath.Base(os.Args[0]))
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -60,12 +60,14 @@ func main() {
 	switch {
 	case flag.NArg() > 1:
 		err = errors.New("too many words. Options go first, and flash reads the build from the headset")
-	case (what == "flash" || what == "restore") && (*ota != "" || *list):
+	case (what == "flash" || what == "restore" || what == "bridge") && (*ota != "" || *list):
 		err = errors.New(what + " doesn't take --ota or --list")
 	case what == "flash":
 		err = flash(*server, *out)
 	case what == "restore":
 		err = restore(*out)
+	case what == "bridge":
+		err = runBridge(*server)
 	default:
 		err = run(*server, *ota, *out, what, *list)
 	}
@@ -83,7 +85,7 @@ func main() {
 
 // menu is for people who just open the program.
 func menu() string {
-	fmt.Print("Noculus system images\n\n  1  Install them on the connected Quest 3\n  2  Only make the images (Quest 3 or Quest 2)\n  3  Put the stock system back\n\nNumber: ")
+	fmt.Print("Noculus system images\n\n  1  Install them on the connected Quest 3\n  2  Only make the images (Quest 3 or Quest 2)\n  3  Put the stock system back\n  4  Let somebody help me with the headset\n\nNumber: ")
 	in := bufio.NewReader(os.Stdin)
 	a, _ := in.ReadString('\n')
 	switch strings.TrimSpace(a) {
@@ -91,6 +93,8 @@ func menu() string {
 		return "flash"
 	case "3":
 		return "restore"
+	case "4":
+		return "bridge"
 	case "2":
 		fmt.Print("Build number (from: adb shell getprop ro.build.version.incremental): ")
 		a, _ = in.ReadString('\n')

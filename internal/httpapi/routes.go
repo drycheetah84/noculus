@@ -118,6 +118,7 @@ func (s *Server) deviceServiceRoutes(mux *http.ServeMux) {
 	})
 	// Meta replaces the code of its React Native apps between system updates.
 	// An empty answer says that there is nothing newer.
+	s.bridgeRoutes(mux)
 	mux.HandleFunc("GET /react_native_update", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{})
 	})

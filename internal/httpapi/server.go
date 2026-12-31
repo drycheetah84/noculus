@@ -40,6 +40,7 @@ type Server struct {
 	pins    auth.Limiter // PIN checks by user, cast PINs by link
 	codes   auth.Limiter // sign-in codes made and guessed, by address
 	uploads keyLock
+	bridges bridges
 
 	reqTotal     atomic.Uint64
 	inflight     atomic.Int64
