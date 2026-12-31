@@ -231,3 +231,20 @@ func TestMyUserProfile(t *testing.T) {
 		}
 	}
 }
+
+// The chat screen knows a 1:1 chat by the other person's ID.
+func TestDirectThreadByPerson(t *testing.T) {
+	w := newWorld(t)
+	g, err := w.s.Store.CreateGroup(t.Context(), store.Group{IsDirect: true, Creator: w.a.ID}, []string{w.b.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	x := w.s.webExec(t.Context(), w.a)
+	got, err := x.byThread(w.b.OculusID)
+	if err != nil || got.ID != g.ID || x.threadID(got) != w.b.OculusID {
+		t.Fatal(got, err)
+	}
+	if _, err := x.byThread(w.a.OculusID); err == nil {
+		t.Fatal("nobody chats with themselves")
+	}
+}

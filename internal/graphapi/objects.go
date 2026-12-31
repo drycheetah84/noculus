@@ -831,7 +831,7 @@ func (x *exec) groupFields(g store.Group, role string) Obj {
 		return func() any { return conn(x.users(x.s.Store.GroupUsers(x.ctx, g.ID, roles...))) }
 	}
 	members := users("admin", "member")
-	o := Obj{"__typename": "XOCGroup", "id": g.ID, "message_thread_id": g.ID, "thread_id": g.ID, "name": g.Name, "group_name": g.Name, "description": g.Description,
+	o := Obj{"__typename": "XOCGroup", "id": g.ID, "message_thread_id": func() any { return x.threadID(g) }, "thread_id": func() any { return x.threadID(g) }, "name": g.Name, "group_name": g.Name, "description": g.Description,
 		"is_public": g.IsPublic, "is_one_to_one": g.IsDirect, "requires_approval_to_join": g.RequiresApproval, "max_call_participants": 8,
 		"is_viewer_in_group": member, "is_viewer_invited_to_group": role == "invited", "has_viewer_requested_to_join": role == "pending",
 		"viewer_group_status": groupStatus(role), "is_full": false, "is_approval_queue_full": false, "should_show_warning": false,

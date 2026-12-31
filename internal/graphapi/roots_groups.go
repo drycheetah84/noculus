@@ -18,11 +18,41 @@ func (x *exec) group(keys ...string) (store.Group, string, bool) {
 	if id == "" {
 		return store.Group{}, "", false
 	}
-	g, err := x.s.Store.GroupByID(x.ctx, id)
+	g, err := x.byThread(id)
 	if !x.ok(err) {
 		return g, "", false
 	}
 	return g, x.groupRole(g), x.err == nil
+}
+
+// byThread finds a group by its ID or by the key of its thread. The thread of
+// a 1:1 chat has the other person's ID, as in the headset's chat database.
+func (x *exec) byThread(id string) (store.Group, error) {
+	g, err := x.s.Store.GroupByID(x.ctx, id)
+	if x.viewer == nil || !errors.Is(err, store.ErrNotFound) {
+		return g, err
+	}
+	t, err := x.s.Store.UserByOculusID(x.ctx, id)
+	if err != nil {
+		return g, err
+	}
+	if t.ID == x.viewer.ID {
+		return g, store.ErrNotFound
+	}
+	return x.s.Store.DirectGroup(x.ctx, x.viewer.ID, t.ID)
+}
+
+func (x *exec) threadID(g store.Group) string {
+	if g.IsDirect && x.viewer != nil {
+		us, err := x.s.Store.GroupUsers(x.ctx, g.ID, "admin", "member")
+		x.fail(err)
+		for _, t := range us {
+			if t.ID != x.viewer.ID {
+				return t.OculusID
+			}
+		}
+	}
+	return g.ID
 }
 
 // asAdmin runs f when the viewer administers the group in the request.
@@ -167,7 +197,7 @@ var groupRoots = map[string]rootFunc{
 		direct := len(members) == 1 && x.str("name") == "" && !x.boolean(false, "is_public", "force_new_group")
 		if direct {
 			if g, err := x.s.Store.DirectGroup(x.ctx, u.ID, members[0].ID); err == nil {
-				return Obj{"group": x.showGroup(g), "thread_id": g.ID, "destination": nil}
+				return Obj{"group": x.showGroup(g), "thread_id": x.threadID(g), "destination": nil}
 			} else if !errors.Is(err, store.ErrNotFound) {
 				x.fail(err)
 				return nil
@@ -176,7 +206,7 @@ var groupRoots = map[string]rootFunc{
 		g, err := x.s.Store.CreateGroup(x.ctx, store.Group{Name: clip(x.str("name"), 100), Description: clip(x.str("description"), 1000), IsPublic: x.boolean(false, "is_public"),
 			RequiresApproval: x.boolean(false, "requires_approval_to_join"), IsDirect: direct, Creator: u.ID, AppID: x.str("application_grouping_id")}, ids(members))
 		x.fail(err)
-		return Obj{"group": x.showGroup(g), "thread_id": g.ID, "destination": nil}
+		return Obj{"group": x.showGroup(g), "thread_id": x.threadID(g), "destination": nil}
 	}),
 	"xoc_group_update": asAdmin(func(x *exec, u *store.User, g store.Group) any {
 		if n := x.str("name"); n != "" {
@@ -284,7 +314,7 @@ var groupRoots = map[string]rootFunc{
 	"thread_presence": authed(func(x *exec, u *store.User) any {
 		out := []Obj{}
 		for _, id := range x.strs("thread_ids") {
-			g, err := x.s.Store.GroupByID(x.ctx, id)
+			g, err := x.byThread(id)
 			if x.ok(err) && isMember(x.groupRole(g)) {
 				out = append(out, Obj{"thread_id": id, "has_active_member": x.groupFields(g, "member")["has_active_member"]})
 			}

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -38,7 +37,7 @@ const (
 	taskThreads   = "145"
 	chatWaitQueue = "noculus_wait"
 	chatWaitTime  = 10 * time.Second // the headset gives up before 25
-	chatShown     = 200 // messages of an open chat
+	chatShown     = 200              // messages of an open chat
 )
 
 // Values of the engine's own tables.
@@ -198,11 +197,7 @@ func (x *chatSync) thread(key string) (store.Group, error) {
 	if g, err := x.myChat(key); err == nil || !errors.Is(err, store.ErrNotFound) {
 		return g, err
 	}
-	t, err := x.s.Store.UserByOculusID(x.ctx, key)
-	if err != nil {
-		return store.Group{}, err
-	}
-	g, err := x.s.Store.DirectGroup(x.ctx, x.viewer.ID, t.ID)
+	g, err := x.byThread(key)
 	if err != nil {
 		return g, err
 	}
@@ -242,6 +237,11 @@ func number(id string) int64 {
 	return n
 }
 
+// neverExpires is in the year 2100. The app replaces an expired address by the
+// same path at web.facebook.com, and adds the user's token to it. It reads the
+// time as seconds, so a much larger number would overflow and be in the past.
+const neverExpires = 4102444800000
+
 func (x *chatSync) contact(t store.User) {
 	if x.known[t.OculusID] {
 		return
@@ -250,9 +250,9 @@ func (x *chatSync) contact(t store.User) {
 	name, photo := firstNonEmpty(t.DisplayName, t.Username), x.photo(t)
 	first, _, _ := strings.Cut(name, " ")
 	x.p.Exec(`INSERT INTO contacts(id, profile_picture_url, profile_picture_fallback_url, profile_picture_url_expiration_timestamp_ms, name, first_name, username, is_messenger_user, authority_level, contact_type, contact_type_exact, contact_viewer_relationship, can_viewer_message)
-		VALUES(?,?,?,?,?,?,?,1,?,1,1,2,1)
+		VALUES(?,?,NULL,?,?,?,?,1,?,1,1,2,1)
 		ON CONFLICT(id) DO UPDATE SET profile_picture_url=excluded.profile_picture_url, profile_picture_fallback_url=excluded.profile_picture_fallback_url, profile_picture_url_expiration_timestamp_ms=excluded.profile_picture_url_expiration_timestamp_ms, name=excluded.name, first_name=excluded.first_name, username=excluded.username, authority_level=excluded.authority_level`,
-		[]any{number(t.OculusID), photo, photo, int64(math.MaxInt64 / 2), name, first, t.Username, fromServer})
+		[]any{number(t.OculusID), photo, neverExpires, name, first, t.Username, fromServer})
 	x.p.Exec(`INSERT OR REPLACE INTO horizon_contact_info(contact_id, oc_id, tau_id) VALUES(?1,?1,?1)`, []any{number(t.OculusID)})
 }
 
@@ -308,9 +308,16 @@ func (x *chatSync) thisChat(c store.Chat, us []store.User, read map[string]time.
 		seenMS = seen.UnixMilli()
 	}
 	x.p.Exec(`INSERT INTO threads(thread_key, thread_type, thread_name, folder_name, thread_picture_url, thread_picture_url_fallback, last_activity_timestamp_ms, last_read_watermark_timestamp_ms, remove_watermark_timestamp_ms, snippet, snippet_sender_contact_id, authority_level, parent_thread_key, capabilities, capabilities_2, capabilities_4, unsend_limit_ms, sync_group, member_count)
-		VALUES(?1,?2,?3,'inbox',?4,?4,?5,?6,-1,?7,?8,?9,0,1083495711,1024,134217728,-1,1,?10)
+		VALUES(?1,?2,?3,'inbox',?4,NULL,?5,?6,-1,?7,?8,?9,0,1083495711,1024,134217728,-1,1,?10)
 		ON CONFLICT(thread_key) DO UPDATE SET thread_type=excluded.thread_type, thread_name=excluded.thread_name, folder_name=excluded.folder_name, thread_picture_url=excluded.thread_picture_url, thread_picture_url_fallback=excluded.thread_picture_url_fallback, last_activity_timestamp_ms=excluded.last_activity_timestamp_ms, last_read_watermark_timestamp_ms=excluded.last_read_watermark_timestamp_ms, snippet=excluded.snippet, snippet_sender_contact_id=excluded.snippet_sender_contact_id, authority_level=excluded.authority_level, member_count=excluded.member_count`,
 		[]any{key, kind, name, picture, at, seenMS, clip(snippet, 200), number(c.Last.Sender), fromServer, len(us)})
+	// The thread's group, which calls and the list of its members need.
+	party := int64(0)
+	if p, err := x.s.Store.PartyByGroup(x.ctx, c.Group.ID); x.ok(err) {
+		party = number(p.ID)
+	}
+	x.p.Exec(`DELETE FROM horizon_groups_key_mapping WHERE thread_key=?`, []any{key})
+	x.p.Exec(`INSERT INTO horizon_groups_key_mapping(thread_key, group_key, party_key, party_door_key, is_public_group) VALUES(?,?,?,0,?)`, []any{key, number(c.Group.ID), party, c.Group.IsPublic})
 	ids := make([]string, 0, len(us))
 	for _, t := range us {
 		x.contact(t)
@@ -376,7 +383,7 @@ func (x *chatSync) messages(c store.Chat, key int64, n int) {
 // lists says that the list of chats is complete.
 func (x *chatSync) lists() {
 	x.p.Exec(`DELETE FROM threads_ranges_v2__generated WHERE parent_thread_key IN (0,-1)`, []any{})
-	x.p.Exec(`INSERT INTO threads_ranges_v2__generated(parent_thread_key) VALUES(?)`, []any{0}, []any{-1})
+	x.p.Exec(`INSERT INTO threads_ranges_v2__generated(parent_thread_key, _min_last_activity_timestamp_ms) VALUES(?,1)`, []any{0}, []any{-1})
 	x.p.Exec(`INSERT OR REPLACE INTO inbox_threads_ranges(sync_group) VALUES(?)`, []any{1})
 	x.p.Exec(`INSERT OR REPLACE INTO sync_group_threads_ranges(sync_group, parent_thread_key) VALUES(1,?)`, []any{0}, []any{-1})
 }

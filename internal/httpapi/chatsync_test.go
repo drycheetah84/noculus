@@ -117,6 +117,9 @@ func TestHeadsetChat(t *testing.T) {
 	a.expect("noculus_wait 209", `SELECT queue_name, context FROM pending_tasks`)
 	a.expect("1", `SELECT count(*) FROM messages_ranges_v2__generated`)
 
+	a.expect(bID, `SELECT thread_key FROM horizon_groups_key_mapping WHERE group_key<>0`)
+	a.expect("2", `SELECT count(*) FROM contacts WHERE profile_picture_fallback_url IS NULL AND profile_picture_url_expiration_timestamp_ms*1000>profile_picture_url_expiration_timestamp_ms`)
+
 	// A repetition is not a second message.
 	a.add("46", string(again))
 	a.sync("q")

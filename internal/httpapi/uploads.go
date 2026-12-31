@@ -33,6 +33,7 @@ import (
 var uploadNamespaces = map[string]bool{
 	"photoshub_upload_media": true, "frl_photoshub_video_upload": true, "photoshub_upload_media_frl": true, "frl_photoshub_video_upload_frl": true, "frl_photoshub_video_upload_ar": true,
 	"oculus_cloud_storage": false, "oculus_ariane_recording_upload": false, "oc_bug_reports": false, "xr_map_upload": false,
+	"messenger_audio": false, "messenger_image": false, "messenger_video": false, "messenger_gif": false, "messenger_file": false,
 	"horizon_hyperscape_captures": false, "transport": false,
 }
 
@@ -81,6 +82,9 @@ func header(r *http.Request, names ...string) string {
 
 func (s *Server) handleResumable(w http.ResponseWriter, r *http.Request) {
 	ns, key := strings.Split(strings.Trim(r.URL.Path, "/"), "/")[0], r.PathValue("key")
+	if strings.HasPrefix(ns, "messenger_") && s.bridges.near(clientIP(r)) {
+		s.chatNotes.add(r, s.requestToken(r), nil)
+	}
 	p, err := s.principalFromRequest(r)
 	if err != nil || (p.User == nil && p.DeviceID == "") {
 		writeAPIError(w, http.StatusUnauthorized, "access token required", "OAuthException", 190)
