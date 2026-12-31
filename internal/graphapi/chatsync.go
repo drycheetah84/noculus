@@ -161,7 +161,9 @@ func (s *Service) SyncChats(ctx context.Context, u store.User, tasks []ChatTask)
 	}
 	x.lists()
 	wait, _ := json.Marshal(map[string]any{"noculus_wait": map[string]any{"last": last, "rest": rest}})
-	x.p.Exec(`INSERT INTO pending_tasks(queue_name, task_value, context, enqueue_timestamp_ms) SELECT ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM pending_tasks WHERE queue_name=?)`,
+	// The engine tries MQTT, which it can't reach, until a task failed five
+	// times. Only then it asks this server.
+	x.p.Exec(`INSERT INTO pending_tasks(queue_name, task_value, context, failure_count, enqueue_timestamp_ms) SELECT ?, ?, ?, 5, ? WHERE NOT EXISTS (SELECT 1 FROM pending_tasks WHERE queue_name=?)`,
 		[]any{chatWaitQueue, string(wait), taskThread, time.Now().UnixMilli(), chatWaitQueue})
 	if x.err != nil {
 		return nil, x.err

@@ -17,7 +17,7 @@ import (
 // The engine's tables have many more columns. These are the ones that programs
 // write, with the engine's constraints.
 const tables = `
-CREATE TABLE pending_tasks(task_id INTEGER PRIMARY KEY AUTOINCREMENT, queue_name TEXT NOT NULL, task_value TEXT NOT NULL, context TEXT, enqueue_timestamp_ms INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE pending_tasks(task_id INTEGER PRIMARY KEY AUTOINCREMENT, queue_name TEXT NOT NULL, task_value TEXT NOT NULL, context TEXT, failure_count INTEGER NOT NULL DEFAULT 0, enqueue_timestamp_ms INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE messages_optimistic_context(task_id INTEGER NOT NULL PRIMARY KEY, thread_key INTEGER, offline_threading_id TEXT);
 CREATE TABLE contacts(id INTEGER NOT NULL PRIMARY KEY, profile_picture_url TEXT NOT NULL, profile_picture_fallback_url TEXT, profile_picture_url_expiration_timestamp_ms INTEGER, name TEXT NOT NULL, first_name TEXT, username TEXT, is_messenger_user INTEGER NOT NULL DEFAULT 0, authority_level INTEGER NOT NULL DEFAULT 0, contact_type INTEGER NOT NULL DEFAULT 0, contact_type_exact INTEGER NOT NULL DEFAULT 0, contact_viewer_relationship INTEGER NOT NULL DEFAULT 0, can_viewer_message INTEGER);
 CREATE TABLE horizon_contact_info(contact_id INTEGER NOT NULL PRIMARY KEY, oc_id INTEGER NOT NULL, tau_id INTEGER NOT NULL);
