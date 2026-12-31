@@ -450,6 +450,27 @@ var groupRoots = map[string]rootFunc{
 		return Obj{"join_code": x.joinCodeObj(r)}
 	}),
 
+	// ----- Presence service -----
+	"xoc_presence_heartbeat": authed(func(x *exec, u *store.User) any {
+		x.fail(x.s.Store.TouchPresence(x.ctx, u.ID))
+		return Obj{"is_success": true, "seconds_until_next_update": 120} // well within store.PresenceTTL
+	}),
+	"fetch__XOCPresenceStateReadAPIExplicitUser": authed(func(x *exec, u *store.User) any {
+		t := x.lookup(x.str("user_id", "userID", "userId", "id"))
+		if t == nil {
+			return nil
+		}
+		return Obj{"id": t.OculusID, "user": x.userObj(*t)}
+	}),
+	"home_instance_create": authed(func(x *exec, u *store.User) any {
+		x.setState(u.ID, "home", map[string]any{"is_open": true})
+		return Obj{"home": func() any { return x.homeObj(*u) }}
+	}),
+	// Lifelike avatars and call bots run on Meta's own machines.
+	"xfrlm_hn_query_avatar_model": noService, "xfb_delete_capture_session": noService, "xfb_delete_codec_avatars": noService,
+	"xfb_retrieve_codec_avatars": noService, "xfb_ca_decoder_for_peer": noService, "xfb_set_active_codec_avatar": noService,
+	"xfb_codec_avatar_render_assets": noService, "messenger_start_oc_rtc_bot": noService, "start_oc_rtc_home_bot": noService,
+
 	// ----- home -----
 	"open_home_home_instance":  authed(func(x *exec, u *store.User) any { return x.setHome(u, true) }),
 	"close_home_home_instance": authed(func(x *exec, u *store.User) any { return x.setHome(u, false) }),

@@ -248,3 +248,22 @@ func TestDirectThreadByPerson(t *testing.T) {
 		t.Fatal("nobody chats with themselves")
 	}
 }
+
+// The Presence service sends the heartbeat and joins calls by their door.
+func TestPresenceService(t *testing.T) {
+	w := newWorld(t)
+	w.expect(at(w.call(w.ta, "PresenceProxyUserIDQuery", m{}), "viewer.user.proxy_user_id"), w.a.OculusID, "own ID")
+	w.expect(at(w.call(w.ta, "PresenceHeartbeatMutation", m{"input": m{}}), "xoc_presence_heartbeat.is_success"), true, "heartbeat")
+	if p, err := w.st.PresenceOf(t.Context(), w.a.ID); err != nil || !p.Online() {
+		t.Fatal(p, err)
+	}
+	g, err := w.st.CreateGroup(t.Context(), store.Group{IsDirect: true, Creator: w.a.ID}, []string{w.b.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	made, err := w.st.EnsureParty(t.Context(), g.ID, w.a.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.expect(at(w.call(w.ta, "PartyIdToDoorId", m{"partyId": made.ID, "id": made.ID}), "node.call_door.id"), made.ID, "door")
+}

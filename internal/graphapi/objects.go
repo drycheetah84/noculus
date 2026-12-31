@@ -950,7 +950,7 @@ func (x *exec) partyObj(p store.Party) any {
 	}
 	o := Obj{"__typename": "Party", "id": p.ID, "join_policy": p.JoinPolicy, "vr_join_policy": p.JoinPolicy, "max_size": p.MaxSize,
 		"has_anchored_home_instance": false, "anchored_home_instance": nil, "party_group_launch": nil, "party_invite_activity": nil,
-		"system_route_params_mobile": "", "call_door": nil,
+		"system_route_params_mobile": "", "call_door": Obj{"id": p.ID}, // joined by the party's own ID
 		"party_blocked_users": blocked("joined"), "party_blocked_invited_users": blocked("invited"),
 		"party_leader": func() any { return x.userByUUID(p.Leader) }, "vr_party_leader": func() any { return x.userByUUID(p.Leader) }}
 	role := x.groupRole(g)
