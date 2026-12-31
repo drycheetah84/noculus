@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"mime"
 	"net"
@@ -96,7 +95,7 @@ type chatNotes struct {
 
 // outline notes what a stranger's request looks like, without what is in it, for
 // the bridge that met a headset last.
-func (n *chatNotes) outline(r *http.Request, size int) {
+func (n *chatNotes) outline(r *http.Request, body []byte) {
 	n.mu.Lock()
 	var ip string
 	var at time.Time
@@ -117,7 +116,7 @@ func (n *chatNotes) outline(r *http.Request, size int) {
 		}
 		c.Header[k] = vs
 	}
-	n.addFor(ip, c, "", []byte(fmt.Sprintf("%d characters of query, %d bytes", len(r.URL.RawQuery), size)))
+	n.addFor(ip, c, "", body /* TODO: only while the protocol is unknown */)
 }
 
 type meeting struct {

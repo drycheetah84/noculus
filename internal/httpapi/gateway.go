@@ -45,7 +45,7 @@ func (s *Server) handleGateway(w http.ResponseWriter, r *http.Request) {
 		if ip != "" {
 			s.chatNotes.addFor(ip, r, s.requestToken(r), body)
 		} else {
-			s.chatNotes.outline(r, len(body))
+			s.chatNotes.outline(r, body)
 		}
 	}
 	w.Header().Set("Connection", "close")
