@@ -3,6 +3,8 @@ Description=Noculus server
 
 [Service]
 WorkingDirectory=%h/noculus
+# WebSockets inside HTTP/2, which the headset's Presence service uses.
+Environment=GODEBUG=http2xconnect=1
 EnvironmentFile=%h/noculus/.env
 ExecStart=%h/noculus/bin/meta-server
 Restart=always

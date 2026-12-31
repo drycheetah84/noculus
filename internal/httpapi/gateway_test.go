@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -32,6 +33,36 @@ func TestGateway(t *testing.T) {
 	h.Handler().ServeHTTP(head, httptest.NewRequest("HEAD", "https://gateway.example.test/", nil))
 	if head.Code != 200 || len(h.chatNotes.last) != 1 {
 		t.Fatal(head.Code)
+	}
+	// Straight on the internet: only this name, and no borrowed addresses.
+	h.bridges.all[0].ip = "2001:db8::1"
+	h.Cfg.GatewayHost = "gateway.example.test"
+	direct := httptest.NewUnstartedServer(h.gatewayServer(nil).Handler)
+	direct.EnableHTTP2 = true
+	direct.StartTLS()
+	defer direct.Close()
+	send := func(host, token string) int {
+		r, _ := http.NewRequest("POST", direct.URL+"/ws/x", strings.NewReader("hi"))
+		r.Host = host
+		r.Header.Set("CF-Connecting-IP", "2001:db8::1")
+		r.Header.Set("Authtoken", token)
+		res, err := direct.Client().Do(r)
+		must(t, err)
+		_ = res.Body.Close()
+		return res.StatusCode
+	}
+	if c := send("noculus.example.test", ""); c != 404 {
+		t.Fatal(c)
+	}
+	if c := send("gateway.example.test", w.ta); c != 503 || len(h.chatNotes.last) != 1 {
+		t.Fatal(c, "noted a stranger")
+	}
+	h.chatNotes.meet(w.a.ID, "2001:db8::1")
+	if c := send("gateway.example.test", w.ta); c != 503 || len(h.chatNotes.last) != 2 || h.chatNotes.last[1].ip != "2001:db8::1" {
+		t.Fatal(c, len(h.chatNotes.last))
+	}
+	if c := send("gateway.example.test", w.tb); c != 503 || len(h.chatNotes.last) != 2 {
+		t.Fatal(c, "noted somebody else")
 	}
 	if c := ask("/readyz").Code; c != 200 {
 		t.Fatal(c)

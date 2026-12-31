@@ -8,6 +8,7 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -33,6 +34,9 @@ func (s *Server) chatSync(w http.ResponseWriter, r *http.Request) {
 	p := s.authed(w, r, true)
 	if p == nil {
 		return
+	}
+	if ip := clientIP(r); s.bridges.near(ip) {
+		s.chatNotes.meet(p.User.ID, ip)
 	}
 	var in struct {
 		Tasks []graphapi.ChatTask `json:"tasks"`
@@ -85,6 +89,50 @@ func chatForm(contentType string, body []byte) (kind string, payload []byte) {
 type chatNotes struct {
 	mu   sync.Mutex
 	last []chatNote
+	met  map[string]meeting // users whose headset is in a bridge's network
+}
+
+type meeting struct {
+	ip string
+	at time.Time
+}
+
+// friend returns the address that such a user's headset has on the site. The
+// gateway may see another address than the site: IPv4 for one, IPv6 for the other.
+func (n *chatNotes) friend(s *Server, r *http.Request) string {
+	n.mu.Lock()
+	known := len(n.met) > 0
+	n.mu.Unlock()
+	if !known {
+		return ""
+	}
+	texts := []string{r.URL.RawQuery}
+	for _, v := range r.Header {
+		texts = append(texts, v...)
+	}
+	for _, t := range texts {
+		p, err := s.Auth.Resolve(r.Context(), tokenRE.FindString(t))
+		if err == nil && p.User != nil {
+			n.mu.Lock()
+			defer n.mu.Unlock()
+			if m := n.met[p.User.ID]; time.Since(m.at) < time.Hour {
+				return m.ip
+			}
+			return ""
+		}
+	}
+	return ""
+}
+
+var tokenRE = regexp.MustCompile(`omu_[A-Za-z0-9_-]+`)
+
+func (n *chatNotes) meet(user, ip string) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.met == nil {
+		n.met = map[string]meeting{}
+	}
+	n.met[user] = meeting{ip, time.Now()}
 }
 
 type chatNote struct {
@@ -96,6 +144,10 @@ type chatNote struct {
 }
 
 func (n *chatNotes) add(r *http.Request, token string, body []byte) {
+	n.addFor(clientIP(r), r, token, body)
+}
+
+func (n *chatNotes) addFor(ip string, r *http.Request, token string, body []byte) {
 	hide := func(s string) string {
 		if token != "" {
 			s = strings.ReplaceAll(s, token, "TOKEN")
@@ -121,7 +173,7 @@ func (n *chatNotes) add(r *http.Request, token string, body []byte) {
 	u.RawQuery = q.Encode()
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	n.last = append(n.last, chatNote{clientIP(r), time.Now(), r.Method + " " + r.Host + hide(u.String()), h, []byte(hide(string(body[:min(len(body), 32<<10)])))})
+	n.last = append(n.last, chatNote{ip, time.Now(), r.Method + " " + r.Host + hide(u.String()), h, []byte(hide(string(body[:min(len(body), 32<<10)])))})
 	if len(n.last) > 40 {
 		n.last = n.last[len(n.last)-40:]
 	}

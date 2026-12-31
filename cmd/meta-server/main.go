@@ -58,6 +58,7 @@ func run() error {
 	g.OpenRegistration = cfg.RegistrationOpen
 	api := httpapi.New(cfg, st, ah, authority, bl, g, logger)
 	go api.RunJanitor(ctx)
+	go api.RunGateway(ctx)
 
 	srv := &http.Server{
 		Addr:              cfg.ListenAddr,

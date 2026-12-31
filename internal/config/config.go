@@ -32,6 +32,8 @@ type Config struct {
 	PatchHosts        string
 	PatchStrings      string
 	PatchBundles      string
+	GatewayListen     string // a port of its own for the gateway, such as ":443"
+	GatewayHost       string
 }
 
 func Load() (Config, error) {
@@ -56,6 +58,8 @@ func Load() (Config, error) {
 		PatchHosts:        os.Getenv("META_PATCH_HOSTS"),
 		PatchStrings:      os.Getenv("META_PATCH_STRINGS"),
 		PatchBundles:      os.Getenv("META_PATCH_BUNDLES"),
+		GatewayListen:     os.Getenv("META_GATEWAY_LISTEN"),
+		GatewayHost:       os.Getenv("META_GATEWAY_HOST"),
 	}
 	if c.AdminToken == "" {
 		return c, errors.New("META_ADMIN_TOKEN is required")

@@ -33,11 +33,15 @@ func (s *Server) handleGateway(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodHead && r.URL.Path == "/" {
 		return // the service only sends its requests once this works
 	}
-	if s.bridges.near(clientIP(r)) {
+	ip := clientIP(r)
+	if !s.bridges.near(ip) {
+		ip = s.chatNotes.friend(s, r)
+	}
+	if ip != "" {
 		// The connection stays open, so take what comes at first.
 		_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(3 * time.Second))
 		body, _ := io.ReadAll(io.LimitReader(r.Body, 32<<10))
-		s.chatNotes.add(r, s.requestToken(r), body)
+		s.chatNotes.addFor(ip, r, s.requestToken(r), body)
 	}
 	w.Header().Set("Connection", "close")
 	writeAPIError(w, http.StatusServiceUnavailable, "not available yet", "Unavailable", 2)
