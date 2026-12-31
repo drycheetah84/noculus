@@ -308,21 +308,26 @@ func (f *Flasher) Overridden(h Headset) (out []string, err error) {
 	return out, err
 }
 
-// RemoveUpdates goes back to the versions in the system image.
-func (f *Flasher) RemoveUpdates(h Headset, packages []string) error {
+// RemoveUpdates goes back to the versions in the system image and returns the
+// apps that refused.
+func (f *Flasher) RemoveUpdates(h Headset, packages []string) (left []string, err error) {
 	for _, p := range packages {
 		if !slices.Contains(patched, p) {
-			return fmt.Errorf("%s isn't one of the patched apps", p)
+			return nil, fmt.Errorf("%s isn't one of the patched apps", p)
 		}
-		if _, err := f.shell(h.Serial, "cmd package uninstall-system-updates "+p); err != nil {
-			return fmt.Errorf("%s: %w", p, err)
+		// For an app of the system image this only removes the update. Android's
+		// uninstall-system-updates left them all in place on a real Quest 3.
+		if out, err := f.shell(h.Serial, "pm uninstall "+p); err != nil || !strings.Contains(out, "Success") {
+			_, _ = f.shell(h.Serial, "cmd package uninstall-system-updates "+p)
 		}
 	}
-	left, err := f.Overridden(h)
-	if err == nil && len(left) > 0 {
-		err = fmt.Errorf("still there: %s", strings.Join(left, ", "))
+	now, err := f.Overridden(h)
+	for _, p := range now {
+		if slices.Contains(packages, p) {
+			left = append(left, p)
+		}
 	}
-	return err
+	return left, err
 }
 
 // CheckImages compares the images with the checksums from when they were made.

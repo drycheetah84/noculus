@@ -43,10 +43,15 @@ Never flash anything from another build.
 
       fastboot reboot
 
-4. Apps that were updated since the last reset still have the old address.
-   Go back to the ones in the new images:
+4. Apps that Meta updated before still have the old address and hide the
+   patched ones. List them:
 
-      adb shell cmd package uninstall-system-updates
+      adb shell "pm list packages -s -f | grep /data/app"
+
+   and remove the update of each one that changes.txt names. The app stays,
+   but loses its own data:
+
+      adb shell pm uninstall com.oculus.store
 
 Going back
 ----------

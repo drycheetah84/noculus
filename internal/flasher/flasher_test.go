@@ -20,6 +20,7 @@ type fake struct {
 	stuck     bool              // never reaches fastbootd
 	failFlash int               // how many writes fail
 	dead      bool              // doesn't start after writing
+	refuses   string            // app whose update can't be removed
 	flashed   []string
 	log       []string
 }
@@ -39,7 +40,13 @@ func (h *fake) ADB(_ time.Duration, args ...string) (string, error) {
 		}
 		return "", nil
 	}
-	if p, ok := strings.CutPrefix(args[3], "cmd package uninstall-system-updates "); ok {
+	if strings.HasPrefix(args[3], "cmd package uninstall-system-updates ") {
+		return "", nil // does nothing on a real headset
+	}
+	if p, ok := strings.CutPrefix(args[3], "pm uninstall "); ok {
+		if p == h.refuses {
+			return "Failure [DELETE_FAILED_INTERNAL_ERROR]", errors.New("exit status 1")
+		}
 		l := strings.Split(h.shell["pm list packages -s -f"], "\n")
 		for i := range l {
 			if strings.HasSuffix(l[i], "="+p) {
@@ -149,10 +156,15 @@ func TestFlash(t *testing.T) {
 	if err != nil || strings.Join(old, " ") != "com.oculus.store" {
 		t.Fatal(old, err)
 	}
-	if err := f.RemoveUpdates(hs, old); err != nil {
-		t.Fatal(err)
+	h.refuses = "com.oculus.store"
+	if left, err := f.RemoveUpdates(hs, old); err != nil || len(left) != 1 {
+		t.Fatal("a refusal isn't reported:", left, err)
 	}
-	if err := f.RemoveUpdates(hs, []string{"com.oculus.browser"}); err == nil {
+	h.refuses = ""
+	if left, err := f.RemoveUpdates(hs, old); err != nil || len(left) != 0 {
+		t.Fatal(left, err)
+	}
+	if _, err := f.RemoveUpdates(hs, []string{"com.oculus.browser"}); err == nil {
 		t.Fatal("removed the update of an app that isn't patched")
 	}
 }

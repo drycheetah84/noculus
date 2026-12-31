@@ -21,7 +21,8 @@ The server answers every call that was found in the system apps of firmware 5314
 ## OTA build pipeline
 - [x] `noculus-patcher` (`/images` on the website): build number in, checked images out, with server names and the server key changed (see `BUILD_IMAGE.md`)
 - [x] Flash them to a headset: it starts and finishes setup
-- [ ] Try `noculus-patcher flash` and `restore` on a headset; so far only a simulated one
+- [x] `noculus-patcher flash` on a headset
+- [ ] `noculus-patcher restore` on a headset; so far only a simulated one
 - [~] `tools/ota/build_image.py`: makes a verified one-line test image (see `BUILD_IMAGE.md`); `build_ram_boot.py`: a test image for `fastboot boot`. Next: try the RAM image on a headset, then patch server addresses, trust keys and app signatures
 - [ ] `otacerts.zip` private OTA key support
 - [ ] OTA self-hosting endpoint + client patching validation on sacrificial unit

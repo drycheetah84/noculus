@@ -82,10 +82,16 @@ func flash(server, out string) error {
 		fmt.Println("They stay. These apps keep using Meta's servers.")
 		return nil
 	}
-	if err := f.RemoveUpdates(h, old); err != nil {
+	left, err := f.RemoveUpdates(h, old)
+	if err != nil {
 		return err
 	}
-	fmt.Println("Removed. Restart the headset once.")
+	if len(left) < len(old) {
+		fmt.Println("Removed. Restart the headset once.")
+	}
+	if len(left) > 0 {
+		fmt.Println("These updates are still there and keep using Meta's servers:\n  " + strings.Join(left, "\n  ") + "\nRestart the headset, then try for each of them:  adb shell pm uninstall NAME")
+	}
 	return nil
 }
 

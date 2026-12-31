@@ -10,7 +10,7 @@ noculus-patcher --list                                  # builds in the archive
 noculus-patcher --ota q3.zip --server https://my.server # own file, own server
 ```
 
-`noculus-patcher flash` also puts them on the headset and `noculus-patcher restore` undoes it. The automatic flashing has only been tested with a simulated headset. It
+`noculus-patcher flash` also puts them on the headset and `noculus-patcher restore` undoes it. `flash` has worked on one real headset; `restore` has only been tested with a simulated one. It
 
 - takes the build from the headset, never from the person, and compares the headset's `vbmeta_system` with the one of that build;
 - wants a Quest 3 with root over adb, verity switched off (`vbmeta` flags 3), 50 % battery, no pending update and partitions of the right size, and checks again in fastbootd before it writes;
