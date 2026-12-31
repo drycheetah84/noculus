@@ -30,6 +30,9 @@ func (s *Server) handleGateway(w http.ResponseWriter, r *http.Request) {
 		s.handleReady(w, r)
 		return
 	}
+	if r.Method == http.MethodHead && r.URL.Path == "/" {
+		return // the service only sends its requests once this works
+	}
 	if s.bridges.near(clientIP(r)) {
 		// The connection stays open, so take what comes at first.
 		_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(3 * time.Second))

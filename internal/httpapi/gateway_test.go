@@ -28,6 +28,11 @@ func TestGateway(t *testing.T) {
 	if string(n.Body) != "hello omu_ bye" || strings.Contains(n.Request+n.Header["X-Dgw-Authtoken"][0], "secret") || !strings.Contains(n.Request, "/ws/streamcontroller") {
 		t.Fatal(n)
 	}
+	head := httptest.NewRecorder()
+	h.Handler().ServeHTTP(head, httptest.NewRequest("HEAD", "https://gateway.example.test/", nil))
+	if head.Code != 200 || len(h.chatNotes.last) != 1 {
+		t.Fatal(head.Code)
+	}
 	if c := ask("/readyz").Code; c != 200 {
 		t.Fatal(c)
 	}
