@@ -2,7 +2,7 @@
 
 ## The patcher
 
-`noculus-patcher` makes images whose system apps use your server. `/images` on the website has it for Windows, Mac and Linux. **The images have been checked on a computer but not yet flashed to a headset.**
+`noculus-patcher` makes images whose system apps use your server. `/images` on the website has it for Windows, Mac and Linux. **One Quest 3 (build 53145330037100520, unlocked with Quest3Unlocker) has started with them and finished its setup.**
 
 ```bash
 noculus-patcher 53145330037100520                       # the build that is on the headset
@@ -10,7 +10,15 @@ noculus-patcher --list                                  # builds in the archive
 noculus-patcher --ota q3.zip --server https://my.server # own file, own server
 ```
 
-Without a build number it asks the headset over adb, or you. It then
+`noculus-patcher flash` also puts them on the headset and `noculus-patcher restore` undoes it. The automatic flashing has only been tested with a simulated headset. It
+
+- takes the build from the headset, never from the person, and compares the headset's `vbmeta_system` with the one of that build;
+- wants a Quest 3 with root over adb, verity switched off (`vbmeta` flags 3), 50 % battery, no pending update and partitions of the right size, and checks again in fastbootd before it writes;
+- writes only `product` and `system_ext`, and starts the headset normally if a check fails;
+- asks questions that can't be answered with Enter or `yes`, too fast, or from a script. There is no option to skip them;
+- offers to remove older updates of the patched apps, which otherwise keep using Meta's servers.
+
+To make the images it
 
 1. reads the update for that build from `files.cocaine.trade` and fetches only `product`, `system_ext` and `vbmeta_system` (about 550 MB instead of 1.3 GB), checked against the update's own hashes;
 2. gets `/patches.json` from the server: which names stand in for Meta's, and the server's public key;
@@ -18,7 +26,7 @@ Without a build number it asks the headset over adb, or you. It then
 4. renews the checksums and hash trees, signs `vbmeta_system` with a key of its own (`avb.pem`), and verifies the result;
 5. writes `stock`, `modified`, `changes.txt` and `FLASH.txt` with the commands for flashing and for going back.
 
-It never talks to `fastboot`. It can't write other partitions than those three.
+It can't write other partitions than those three.
 
 What the server needs: a name of the same length for each of Meta's, all leading to the same server, with a certificate from a public authority that Meta's apps pin (Let's Encrypt is one; if Cloudflare picks another, apps refuse the connection). Set them in `META_PATCH_HOSTS`; `deploy/remote.sh` has the ones for `noculus.fluxless.net`. A name should sort close to the one it replaces, because Horizon has more strings than some instructions can count to; the patcher stops if it doesn't fit.
 

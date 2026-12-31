@@ -8,6 +8,7 @@ import (
 	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -31,6 +32,7 @@ func Build(o *OTA, p *Patches, dir string, say func(string), progress func(done,
 		return fmt.Errorf("this update is for %q; only the Quest 3 (eureka) works so far", o.Device)
 	}
 	stock, mod := filepath.Join(dir, "stock"), filepath.Join(dir, "modified")
+	_ = os.Remove(filepath.Join(dir, "images.json")) // written again at the end
 	for _, d := range []string{stock, mod} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			return err
@@ -133,7 +135,10 @@ func Build(o *OTA, p *Patches, dir string, say func(string), progress func(done,
 	if err := os.WriteFile(filepath.Join(dir, "changes.txt"), []byte(report.String()), 0o644); err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dir, "FLASH.txt"), []byte(strings.ReplaceAll(flashText, "BUILD", o.Build)), 0o644)
+	if err := os.WriteFile(filepath.Join(dir, "FLASH.txt"), []byte(strings.ReplaceAll(flashText, "BUILD", o.Build)), 0o644); err != nil {
+		return err
+	}
+	return describe(dir, o.Build, p)
 }
 
 func patchPartition(from, to, name string, p *Patches, before, after *vbmeta, report io.Writer) error {
@@ -227,21 +232,48 @@ func signingKey(path string) (*rsa.PrivateKey, error) {
 	return k, os.WriteFile(path, b, 0o600)
 }
 
-// Sums lists the checksums of the finished images.
-func Sums(dir string) (string, error) {
-	var out strings.Builder
-	for _, name := range append([]string{"vbmeta_system"}, Partitions...) {
-		f, err := os.Open(filepath.Join(dir, "modified", name+".img"))
-		if err != nil {
-			return "", err
-		}
-		h := sha256.New()
-		_, err = io.Copy(h, f)
-		f.Close()
-		if err != nil {
-			return "", err
-		}
-		fmt.Fprintf(&out, "%x  %s.img\n", h.Sum(nil), name)
+// Made describes a finished folder of images, in images.json.
+type Made struct {
+	Build   string            `json:"build"`
+	Patches string            `json:"patches"` // checksum of the patches used
+	Sums    map[string]string `json:"sums"`    // of "modified/product" and so on
+}
+
+// ReadMade returns the description of a folder.
+func ReadMade(dir string) (m Made, err error) {
+	b, err := os.ReadFile(filepath.Join(dir, "images.json"))
+	if err == nil {
+		err = json.Unmarshal(b, &m)
 	}
-	return out.String(), nil
+	return m, err
+}
+
+// ID tells different lists of patches apart.
+func (p *Patches) ID() string {
+	b, _ := json.Marshal(p) // maps are sorted
+	return fmt.Sprintf("%x", sha256.Sum256(b))
+}
+
+func describe(dir, build string, p *Patches) error {
+	m := Made{Build: build, Patches: p.ID(), Sums: map[string]string{}}
+	for _, set := range []string{"modified", "stock"} {
+		for _, name := range append([]string{"vbmeta_system"}, Partitions...) {
+			f, err := os.Open(filepath.Join(dir, set, name+".img"))
+			if err != nil {
+				return err
+			}
+			h := sha256.New()
+			_, err = io.Copy(h, f)
+			f.Close()
+			if err != nil {
+				return err
+			}
+			m.Sums[set+"/"+name] = fmt.Sprintf("%x", h.Sum(nil))
+		}
+	}
+	b, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, "images.json"), b, 0o644)
 }

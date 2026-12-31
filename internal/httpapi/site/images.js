@@ -14,25 +14,28 @@ export function imagesPage() {
   let tool = tools[/Windows/.test(agent) ? 0 : mac ? 1 : /Linux/.test(agent) && !/Android/.test(agent) ? 3 : 0];
   const pick = h('select', tools.map(t => h('option', {value: t[1], selected: t === tool}, t[0])));
   const [line, build] = field('Build number', {inputMode: 'numeric', placeholder: '53145330037100520', autocomplete: 'off', maxLength: 20});
-  const get = h('a.btn'), code = h('pre.code'), note = h('p.second');
+  const get = h('a.btn'), code = h('pre.code'), back = h('pre.code'), only = h('pre.code'), note = h('p.second');
   const command = () => {
-    const number = build.value.trim() || 'BUILD', unix = tool !== tools[0];
-    return (unix ? 'chmod +x ' + tool[1] + '\n' : '') + (mac && unix ? 'xattr -d com.apple.quarantine ' + tool[1] + '\n' : '') + tool[2] + (location.host === 'noculus.fluxless.net' ? '' : ' --server ' + location.origin) + ' ' + number;
+    const number = build.value.trim() || 'BUILD', unix = tool !== tools[0], run = tool[2] + (location.host === 'noculus.fluxless.net' ? '' : ' --server ' + location.origin);
+    return {flash: (unix ? 'chmod +x ' + tool[1] + '\n' : '') + (mac && unix ? 'xattr -d com.apple.quarantine ' + tool[1] + '\n' : '') + run + ' flash', restore: run + ' restore', make: run + ' ' + number};
   };
   const draw = () => {
     get.href = '/downloads/' + tool[1]; get.textContent = 'Download for ' + tool[0];
-    code.textContent = command();
-    note.textContent = tool === tools[0] ? 'Windows may warn about an unknown app. Pick More info, then Run anyway. You can also just open the file, and it asks for the build.' : 'Run this in the folder of the download.';
+    const c = command();
+    code.textContent = c.flash; back.textContent = c.restore; only.textContent = c.make;
+    note.textContent = tool === tools[0] ? 'Windows may warn about an unknown app. Pick More info, then Run anyway. You can also just open the file and choose from its menu.' : 'Run this in the folder of the download.';
   };
   pick.onchange = () => { tool = tools.find(t => t[1] === pick.value); draw(); };
   build.oninput = draw;
   draw();
   return h('div.page.sections.guide',
     h('div', h('h1', 'System images'), h('p.second', 'Make a Quest 3 system that uses this server in place of Meta’s')),
-    h('section.panel.stack', h('h2', 'Not tried on a headset yet'), h('p', 'The images are checked on your computer only. Go first only with a headset you can afford to lose. It needs an unlocked bootloader.')),
-    h('section.stack', h('h2', 'Find the build'), h('p', 'The images only fit the build that is on the headset. With the headset connected to your computer, this shows it:'), h('pre.code', 'adb shell getprop ro.build.version.incremental'), line),
-    h('section.stack', h('h2', 'Make the images'), h('p', 'The tool downloads the stock update for that build, gets the patches from this server and writes the images on your computer. It never touches the headset by itself. It needs 4 GB of space.'),
-      h('label', 'Your computer', pick), h('div.row', get), code, note,
-      h('div.row', h('button.btn.quiet', {type: 'button', onclick: act(async () => { await navigator.clipboard.writeText(command()); toast('Copied'); })}, 'Copy command'))),
-    h('section.stack', h('h2', 'Install them'), h('p', 'Follow FLASH.txt in the folder with the images. It has every command, what each check must say, and the way back to the stock system. The stock images are saved next to the new ones.')));
+    h('section.panel.stack', h('h2', 'This can break your headset'), h('p', 'It may never start again, and nobody will fix it for you. Very few headsets have done this so far. Only do it if the headset is yours and you can afford to lose it. If somebody else bought it, they have to read this and decide.')),
+    h('section.stack', h('h2', 'What you need'), h('p', 'A Quest 3 unlocked with Quest3Unlocker, charged to at least 50 %, a cable, and a computer with 4 GB of free space. The tool checks the headset first and stops if anything is different from what it knows to work.')),
+    h('section.stack', h('h2', 'Install it'), h('label', 'Your computer', pick), h('div.row', get), code, note,
+      h('p', 'The tool reads the build from the headset, makes the right images for it and asks you a few questions. Read them. It takes about 10 minutes. Don’t unplug the headset while it writes.'),
+      h('div.row', h('button.btn.quiet', {type: 'button', onclick: act(async () => { await navigator.clipboard.writeText(command().flash); toast('Copied'); })}, 'Copy command'))),
+    h('section.stack', h('h2', 'Go back'), h('p', 'This puts the stock system back, also if the headset doesn’t start any more. Run it in the same folder as before.'), back),
+    h('section.stack', h('h2', 'Afterwards'), h('p', 'Never install a system update from Meta, never lock the bootloader, and don’t factory reset the headset.')),
+    h('section.stack', h('h2', 'Only make the images'), h('p', 'For flashing by hand with the commands in FLASH.txt. The images only fit this exact build:'), line, only));
 }

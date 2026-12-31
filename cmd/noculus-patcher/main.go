@@ -1,18 +1,19 @@
 // Command noculus-patcher makes Quest 3 system images for a Noculus server.
 // Give it a build number; it downloads the stock update, gets the server's
-// patches and writes checked images. It never touches a headset by itself.
+// patches and writes checked images. "flash" puts them on the connected
+// headset after a lot of checks and questions, "restore" undoes it.
 package main
 
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -27,7 +28,7 @@ const archive = "https://files.cocaine.trade/firmware/meta/Quest%203/"
 var (
 	buildRe = regexp.MustCompile(`^\d{15,20}$`)
 	entryRe = regexp.MustCompile(`href="q3_(\d{15,20})\.zip"`)
-	client  = &http.Client{Timeout: time.Minute}
+	client  = &http.Client{Timeout: 5 * time.Minute}
 )
 
 func main() {
@@ -36,12 +37,29 @@ func main() {
 	out := flag.String("out", "", "folder for the images (default noculus-BUILD)")
 	list := flag.Bool("list", false, "list the builds in the archive")
 	flag.Usage = func() {
-		fmt.Fprintf(flag.CommandLine.Output(), "Usage: %s [options] BUILD\n\nBUILD is what this prints:\n  adb shell getprop ro.build.version.incremental\n\n", filepath.Base(os.Args[0]))
+		fmt.Fprintf(flag.CommandLine.Output(), "Usage:\n  %[1]s [options] flash     make the images for the connected headset and install them\n  %[1]s [options] restore   put the stock system back\n  %[1]s [options] BUILD     only make the images\n\nBUILD is what this prints:\n  adb shell getprop ro.build.version.incremental\n\n", filepath.Base(os.Args[0]))
 		flag.PrintDefaults()
 	}
 	flag.Parse()
 	asked := flag.NArg() == 0 && *ota == "" && !*list
-	err := run(strings.TrimSuffix(*server, "/"), *ota, *out, flag.Arg(0), *list, asked)
+	*server = strings.TrimSuffix(*server, "/")
+	what := flag.Arg(0)
+	if asked {
+		what = menu()
+	}
+	var err error
+	switch {
+	case flag.NArg() > 1:
+		err = errors.New("too many words. Options go first, and flash reads the build from the headset")
+	case (what == "flash" || what == "restore") && (*ota != "" || *list):
+		err = errors.New(what + " doesn't take --ota or --list")
+	case what == "flash":
+		err = flash(*server, *out)
+	case what == "restore":
+		err = restore(*out)
+	default:
+		err = run(*server, *ota, *out, what, *list)
+	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "\nStopped:", err)
 	}
@@ -54,17 +72,29 @@ func main() {
 	}
 }
 
-func run(server, file, out, build string, list, ask bool) error {
+// menu is for people who just open the program.
+func menu() string {
+	fmt.Print("Noculus system images for the Quest 3\n\n  1  Install them on the connected headset\n  2  Only make the images\n  3  Put the stock system back\n\nNumber: ")
+	in := bufio.NewReader(os.Stdin)
+	a, _ := in.ReadString('\n')
+	switch strings.TrimSpace(a) {
+	case "1":
+		return "flash"
+	case "3":
+		return "restore"
+	case "2":
+		fmt.Print("Build number (from: adb shell getprop ro.build.version.incremental): ")
+		a, _ = in.ReadString('\n')
+		return strings.TrimSpace(a)
+	}
+	return ""
+}
+
+func run(server, file, out, build string, list bool) error {
 	if list {
 		builds, err := builds()
 		fmt.Println(strings.Join(builds, "\n"))
 		return err
-	}
-	if ask {
-		var err error
-		if build, err = choose(); err != nil {
-			return err
-		}
 	}
 	where := file
 	if file == "" {
@@ -73,10 +103,15 @@ func run(server, file, out, build string, list, ask bool) error {
 		}
 		where = archive + "q3_" + build + ".zip"
 	}
-	patches, err := fetchPatches(server)
+	p, err := fetchPatches(server)
 	if err != nil {
 		return err
 	}
+	return makeImages(p, where, build, out)
+}
+
+// makeImages works with any build if build is "".
+func makeImages(p *patcher.Patches, where, build, out string) error {
 	o, err := patcher.OpenOTA(where)
 	if err != nil {
 		return err
@@ -85,13 +120,11 @@ func run(server, file, out, build string, list, ask bool) error {
 		return fmt.Errorf("the update is build %s, not %s", o.Build, build)
 	}
 	if !buildRe.MatchString(o.Build) {
-		return fmt.Errorf("the update doesn't say which build it is")
+		return errors.New("the update doesn't say which build it is")
 	}
-	if out == "" {
-		out = "noculus-" + o.Build
-	}
+	out = folder(out, o.Build)
 	last := int64(-1)
-	err = patcher.Build(o, patches, out, func(s string) { fmt.Println(s) }, func(done, total int64) {
+	err = patcher.Build(o, p, out, say, func(done, total int64) {
 		if p := done * 100 / max(total, 1); p != last {
 			last = p
 			fmt.Printf("\r  %d%%", p)
@@ -103,12 +136,8 @@ func run(server, file, out, build string, list, ask bool) error {
 	if err != nil {
 		return err
 	}
-	sums, err := patcher.Sums(out)
-	if err != nil {
-		return err
-	}
 	full, _ := filepath.Abs(out)
-	fmt.Printf("\nDone. The images are in %s\n\n%s\nThey haven't been tried on a headset yet. Read FLASH.txt in that folder first.\n", full, sums)
+	fmt.Printf("\nThe images are in %s\n", full)
 	return nil
 }
 
@@ -127,7 +156,9 @@ func fetchPatches(server string) (*patcher.Patches, error) {
 	return p, p.Check()
 }
 
-func get(address string) ([]byte, error) {
+func get(address string) ([]byte, error) { return getUpTo(address, 8<<20) }
+
+func getUpTo(address string, most int64) ([]byte, error) {
 	r, err := client.Get(address)
 	if err != nil {
 		return nil, err
@@ -136,7 +167,7 @@ func get(address string) ([]byte, error) {
 	if r.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("%s answered %s", address, r.Status)
 	}
-	return io.ReadAll(io.LimitReader(r.Body, 8<<20))
+	return io.ReadAll(io.LimitReader(r.Body, most))
 }
 
 func builds() ([]string, error) {
@@ -149,24 +180,4 @@ func builds() ([]string, error) {
 		out = append(out, string(m[1]))
 	}
 	return out, nil
-}
-
-// choose reads the build from a connected headset, or asks.
-func choose() (string, error) {
-	in := bufio.NewReader(os.Stdin)
-	if b, err := exec.Command("adb", "shell", "getprop ro.product.device; getprop ro.build.version.incremental").Output(); err == nil {
-		if f := strings.Fields(string(b)); len(f) == 2 && f[0] == "eureka" && buildRe.MatchString(f[1]) {
-			fmt.Printf("The connected Quest 3 runs build %s. Use it? [Y/n] ", f[1])
-			a, _ := in.ReadString('\n')
-			if a = strings.ToLower(strings.TrimSpace(a)); a == "" || a == "y" || a == "yes" {
-				return f[1], nil
-			}
-		}
-	}
-	fmt.Print("Build number of the headset (from: adb shell getprop ro.build.version.incremental): ")
-	a, err := in.ReadString('\n')
-	if err != nil && a == "" {
-		return "", fmt.Errorf("no build number given")
-	}
-	return strings.TrimSpace(a), nil
 }

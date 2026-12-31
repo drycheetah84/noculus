@@ -3,8 +3,12 @@ package patcher
 const flashText = `System images for a Quest 3 on build BUILD
 ================================================
 
-NOT TRIED ON A HEADSET YET. The images are checked on the computer only.
-Whoever goes first needs a headset they can afford to lose.
+EXPERIMENTAL. One headset has run images like these so far. Yours may still
+not start afterwards. Only go on with a headset you can afford to lose.
+
+"noculus-patcher flash" does all of this for headsets unlocked with
+Quest3Unlocker, with more checks than you can do by hand. These are the
+commands for doing it yourself.
 
 These work only if all of this is true:
 
