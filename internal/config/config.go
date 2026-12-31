@@ -30,6 +30,7 @@ type Config struct {
 	OTARequireDevice  bool
 	ClientIPHeader    string
 	PatchHosts        string
+	PatchStrings      string
 }
 
 func Load() (Config, error) {
@@ -52,6 +53,7 @@ func Load() (Config, error) {
 		OTARequireDevice:  env("META_OTA_REQUIRE_DEVICE_TOKEN", "true") == "true",
 		ClientIPHeader:    os.Getenv("META_CLIENT_IP_HEADER"),
 		PatchHosts:        os.Getenv("META_PATCH_HOSTS"),
+		PatchStrings:      os.Getenv("META_PATCH_STRINGS"),
 	}
 	if c.AdminToken == "" {
 		return c, errors.New("META_ADMIN_TOKEN is required")

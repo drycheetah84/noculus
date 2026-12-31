@@ -40,14 +40,14 @@ func smallDex(texts []string, load int) []byte {
 }
 
 func TestDexKeepsReferences(t *testing.T) {
-	p := &Patches{Format: 1, Hosts: map[string]string{"graph.oculus.com": "noc.example.test"}, Keys: map[string]string{"KEY-OLD": "KEY-NEW"}}
+	p := &Patches{Format: PatchFormat, Hosts: map[string]string{"graph.oculus.com": "noc.example.test"}, Keys: map[string]string{"KEY-OLD": "KEY-NEW"}}
 	if err := p.Check(); err != nil {
 		t.Fatal(err)
 	}
 	texts := []string{"KEY-OLD", "graph.oculus.com", "hello", "https://graph.oculus.com/", "nobody", "xgraph.oculus.com"}
 	for load, want := range map[int]string{1: "noc.example.test", 2: "hello", 3: "https://noc.example.test/", 4: "nobody"} {
 		b := smallDex(texts, load)
-		n, err := PatchDex(b, p.dexString)
+		n, err := PatchDex(b, func(s []byte) []byte { return p.dexString("App", s) })
 		if err != nil || n != 3 {
 			t.Fatal(n, err)
 		}
@@ -67,8 +67,12 @@ func TestDexKeepsReferences(t *testing.T) {
 			t.Fatal("wrong checksum")
 		}
 	}
-	if _, err := PatchDex(smallDex(texts, 1)[:150], p.dexString); err == nil {
+	if _, err := PatchDex(smallDex(texts, 1)[:150], func(s []byte) []byte { return p.dexString("App", s) }); err == nil {
 		t.Fatal("a cut file was accepted")
+	}
+	p.Strings = map[string]map[string]string{"App": {"hello": "jelly"}}
+	if p.Check() != nil || string(p.dexString("App", []byte("hello"))) != "jelly" || p.dexString("Other", []byte("hello")) != nil || p.dexString("App", []byte("hello!")) != nil {
+		t.Fatal("a string of one app")
 	}
 	p.Hosts["graph.facebook.com"] = "short"
 	if p.Check() == nil {
@@ -77,7 +81,7 @@ func TestDexKeepsReferences(t *testing.T) {
 }
 
 func TestAPK(t *testing.T) {
-	p := &Patches{Format: 1, Hosts: map[string]string{"graph.oculus.com": "gro.example.test"}, Keys: map[string]string{"a": "b"}}
+	p := &Patches{Format: PatchFormat, Hosts: map[string]string{"graph.oculus.com": "gro.example.test"}, Keys: map[string]string{"a": "b"}}
 	var z bytes.Buffer
 	w := zip.NewWriter(&z)
 	w.RegisterCompressor(zip.Deflate, func(o io.Writer) (io.WriteCloser, error) { return flate.NewWriter(o, flate.HuffmanOnly) })

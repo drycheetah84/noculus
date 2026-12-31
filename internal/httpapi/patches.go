@@ -16,12 +16,25 @@ import (
 var metaEurekaKey string
 
 // handlePatches tells noculus-patcher what to change so that a headset uses
-// this server. META_PATCH_HOSTS lists the names, old=new, with commas.
+// this server. META_PATCH_HOSTS lists the names, old=new, with commas;
+// META_PATCH_STRINGS single strings of an app, App:old=new.
 func (s *Server) handlePatches(w http.ResponseWriter, r *http.Request) {
-	p := patcher.Patches{Format: 1, Hosts: map[string]string{}, Keys: map[string]string{metaEurekaKey: string(s.PKI.ServerPubPEM)}}
+	p := patcher.Patches{Format: patcher.PatchFormat, Hosts: map[string]string{}, Keys: map[string]string{metaEurekaKey: string(s.PKI.ServerPubPEM)}}
 	for _, pair := range strings.Split(s.Cfg.PatchHosts, ",") {
 		if from, to, ok := strings.Cut(strings.TrimSpace(pair), "="); ok {
 			p.Hosts[from] = to
+		}
+	}
+	for _, one := range strings.Split(s.Cfg.PatchStrings, ",") {
+		app, pair, _ := strings.Cut(strings.TrimSpace(one), ":")
+		if from, to, ok := strings.Cut(pair, "="); ok {
+			if p.Strings == nil {
+				p.Strings = map[string]map[string]string{}
+			}
+			if p.Strings[app] == nil {
+				p.Strings[app] = map[string]string{}
+			}
+			p.Strings[app][from] = to
 		}
 	}
 	if err := p.Check(); err != nil {

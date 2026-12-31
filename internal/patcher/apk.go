@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"hash/crc32"
 	"io"
+	"path"
 	"sort"
 	"strings"
 )
@@ -16,17 +17,27 @@ type Patches struct {
 	Format int               `json:"format"`
 	Hosts  map[string]string `json:"hosts"` // server names, old to new
 	Keys   map[string]string `json:"keys"`  // public keys in PEM, old to new
+	// Whole strings in the code of one app (file name without .apk), for
+	// names that it puts together from parts.
+	Strings map[string]map[string]string `json:"strings,omitempty"`
 }
+
+// PatchFormat changes when older tools would leave something out.
+const PatchFormat = 2
 
 // Check refuses lists that can't be put in place.
 func (p *Patches) Check() error {
-	if p.Format != 1 {
+	if p.Format != PatchFormat {
 		return errors.New("the server's patches need a newer version of this tool")
 	}
 	if len(p.Hosts) == 0 || len(p.Keys) == 0 {
 		return errors.New("the server has no patches set up")
 	}
-	for _, m := range []map[string]string{p.Hosts, p.Keys} {
+	lists := []map[string]string{p.Hosts, p.Keys}
+	for _, m := range p.Strings {
+		lists = append(lists, m)
+	}
+	for _, m := range lists {
 		seen := map[string]bool{}
 		for from, to := range m {
 			if from == "" || len(from) != len(to) || seen[to] {
@@ -69,7 +80,10 @@ func (p *Patches) hosts(b []byte, packed bool) (n int) {
 	return n
 }
 
-func (p *Patches) dexString(s []byte) []byte {
+func (p *Patches) dexString(app string, s []byte) []byte {
+	if to, ok := p.Strings[app][string(s)]; ok {
+		return []byte(to)
+	}
 	if to, ok := p.Keys[string(s)]; ok {
 		return []byte(to)
 	}
@@ -89,6 +103,7 @@ type Skipped struct{ App, File, Why string }
 // PatchAPK changes the files of an app in place. The signature no longer fits
 // the content; Android doesn't check it for apps on the system partitions.
 func (p *Patches) PatchAPK(name string, b []byte) (changed int, skipped []Skipped, err error) {
+	app := strings.TrimSuffix(path.Base(name), ".apk")
 	files, err := zipFiles(b)
 	if err != nil {
 		return 0, nil, err
@@ -109,7 +124,7 @@ func (p *Patches) PatchAPK(name string, b []byte) (changed int, skipped []Skippe
 		var n int
 		switch {
 		case dexFile:
-			n, err = PatchDex(data, p.dexString)
+			n, err = PatchDex(data, func(s []byte) []byte { return p.dexString(app, s) })
 			if err != nil {
 				return changed, skipped, fmt.Errorf("%s: %w", f.name, err)
 			}

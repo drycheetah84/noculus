@@ -28,9 +28,11 @@ fi
 
 # Names that stand in for Meta's inside patched system apps: each has the length
 # of the one it replaces and sorts next to it.
-hosts='graph.oculus.com=gro.fluxless.net,graph.facebook.com=grafb.fluxless.net,meta.graph.meta.com=metagr.fluxless.net,realitylabs-graph.oculus.com=realitylabs-noc.fluxless.net,graph-fallback.oculus.com=graph-fallbk.fluxless.net,graph.facebook-hardware.com=graph-hardware.fluxless.net'
-sed -i '/^META_PATCH_HOSTS=/d' .env
+hosts='graph.oculus.com=gro.fluxless.net,graph.facebook.com=grafb.fluxless.net,meta.graph.meta.com=metagr.fluxless.net,realitylabs-graph.oculus.com=realitylabs-noc.fluxless.net,graph-fallback.oculus.com=graph-fallbk.fluxless.net,graph.facebook-hardware.com=graph-hardware.fluxless.net,rupload.facebook.com=rupload.fluxless.net'
+sed -i '/^META_PATCH_HOSTS=/d; /^META_PATCH_STRINGS=/d' .env
 echo "META_PATCH_HOSTS=$hosts" >> .env
+# Metacam puts "rupload." and "facebook.com" together itself.
+echo 'META_PATCH_STRINGS=Metacam:facebook.com=fluxless.net' >> .env
 sed -i '/^META_REGISTRATION_CODE=/d' .env # sign-up is open now
 
 # The first install kept its data in PostgreSQL. Don't leave accounts behind there.

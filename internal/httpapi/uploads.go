@@ -31,7 +31,7 @@ import (
 // uploadNamespaces maps the namespace to whether the file belongs in the
 // user's media library. Other files are only kept under their handle.
 var uploadNamespaces = map[string]bool{
-	"photoshub_upload_media": true, "frl_photoshub_video_upload": true, "photoshub_upload_media_frl": true, "frl_photoshub_video_upload_frl": true,
+	"photoshub_upload_media": true, "frl_photoshub_video_upload": true, "photoshub_upload_media_frl": true, "frl_photoshub_video_upload_frl": true, "frl_photoshub_video_upload_ar": true,
 	"oculus_cloud_storage": false, "oculus_ariane_recording_upload": false, "oc_bug_reports": false, "xr_map_upload": false,
 	"horizon_hyperscape_captures": false, "transport": false,
 }
