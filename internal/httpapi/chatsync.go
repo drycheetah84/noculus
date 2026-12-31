@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -90,6 +91,32 @@ type chatNotes struct {
 	mu   sync.Mutex
 	last []chatNote
 	met  map[string]meeting // users whose headset is in a bridge's network
+}
+
+// outline notes what a stranger's request looks like, without what is in it, for
+// the bridge that met a headset last.
+func (n *chatNotes) outline(r *http.Request) {
+	n.mu.Lock()
+	var ip string
+	var at time.Time
+	for _, m := range n.met {
+		if m.at.After(at) && time.Since(m.at) < time.Hour {
+			ip, at = m.ip, m.at
+		}
+	}
+	n.mu.Unlock()
+	if ip == "" {
+		return
+	}
+	c := r.Clone(r.Context())
+	c.URL.RawQuery = ""
+	for k, vs := range c.Header {
+		for i, v := range vs {
+			vs[i] = strconv.Itoa(len(v)) + " characters: " + v[:min(len(v), 5)] + "..."
+		}
+		c.Header[k] = vs
+	}
+	n.addFor(ip, c, "", []byte(strconv.Itoa(len(r.URL.RawQuery))+" characters of query"))
 }
 
 type meeting struct {

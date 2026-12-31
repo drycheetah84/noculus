@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -61,8 +62,12 @@ func TestGateway(t *testing.T) {
 	if c := send("gateway.example.test", w.ta); c != 503 || len(h.chatNotes.last) != 2 || h.chatNotes.last[1].ip != "2001:db8::1" {
 		t.Fatal(c, len(h.chatNotes.last))
 	}
-	if c := send("gateway.example.test", w.tb); c != 503 || len(h.chatNotes.last) != 2 {
-		t.Fatal(c, "noted somebody else")
+	// Of anybody else only the outline is kept.
+	if c := send("gateway.example.test", w.tb); c != 503 || len(h.chatNotes.last) != 3 {
+		t.Fatal(c)
+	}
+	if n := h.chatNotes.last[2]; strings.Contains(fmt.Sprint(n.Header), w.tb[5:]) || strings.Contains(string(n.Body), "hi") {
+		t.Fatal(n)
 	}
 	if c := ask("/readyz").Code; c != 200 {
 		t.Fatal(c)

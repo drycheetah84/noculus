@@ -38,7 +38,9 @@ func (s *Server) handleGateway(w http.ResponseWriter, r *http.Request) {
 	if !s.bridges.near(ip) {
 		ip = s.chatNotes.friend(s, r)
 	}
-	if ip != "" {
+	if ip == "" {
+		s.chatNotes.outline(r)
+	} else {
 		// The connection stays open, so take what comes at first.
 		_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(3 * time.Second))
 		body, _ := io.ReadAll(io.LimitReader(r.Body, 32<<10))
