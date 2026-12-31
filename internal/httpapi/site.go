@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io/fs"
 	"net/http"
 	"path"
@@ -82,7 +83,34 @@ func (s *Server) handleSitePage(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; img-src "+pictures+
 		"; media-src "+pictures+"; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
-	_, _ = w.Write([]byte(versioned(string(b))))
+	page := strings.Replace(versioned(string(b)), "</head>", s.preview(r)+"</head>", 1)
+	_, _ = w.Write([]byte(page))
+}
+
+// preview is what Discord and others show for a link. They don't run scripts,
+// so it is part of the page. Only apps that everybody can see have their own.
+func (s *Server) preview(r *http.Request) string {
+	title, text, image, wide := "Noculus", "A private server for Quest headsets. Not run by or connected to Meta.", s.Cfg.PublicBaseURL+"/site/icon.png", false
+	if id, ok := strings.CutPrefix(r.URL.Path, "/store/"); ok {
+		if a, err := s.Store.AppByID(r.Context(), id); err == nil && a.Published && appMeta(a)["system_update"] != true {
+			title, text = a.DisplayName+" on Noculus", asStringAny(webCard(a, false)["short"])
+			for _, u := range []string{a.IconURL, a.HeroURL} { // the wide one if there is one
+				if strings.HasPrefix(u, "https://") || strings.HasPrefix(u, "http://") {
+					image, wide = u, u == a.HeroURL
+				}
+			}
+		}
+	}
+	card := "summary"
+	if wide {
+		card = "summary_large_image"
+	}
+	var b strings.Builder
+	for _, m := range [][2]string{{"og:site_name", "Noculus"}, {"og:type", "website"}, {"og:title", title}, {"og:description", text}, {"og:url", s.Cfg.PublicBaseURL + r.URL.Path}, {"og:image", image}} {
+		fmt.Fprintf(&b, "<meta property=\"%s\" content=\"%s\">\n", m[0], html.EscapeString(m[1]))
+	}
+	fmt.Fprintf(&b, "<meta name=\"description\" content=\"%s\">\n<meta name=\"twitter:card\" content=\"%s\">\n<meta name=\"theme-color\" content=\"#0064e0\">\n", html.EscapeString(text), card)
+	return b.String()
 }
 
 // siteVersion is part of the address of every file of the website and changes

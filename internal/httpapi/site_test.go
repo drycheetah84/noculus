@@ -334,3 +334,27 @@ func TestSitePages(t *testing.T) {
 		}
 	}
 }
+
+func TestLinkPreview(t *testing.T) {
+	w := newWorld(t)
+	page := func(path string) string {
+		r := httptest.NewRecorder()
+		w.h.ServeHTTP(r, httptest.NewRequest("GET", path, nil))
+		return r.Body.String()
+	}
+	a, err := w.s.Store.CreateApp(t.Context(), store.App{PackageName: "com.example.quote", DisplayName: `Apes "&" <script>`, Description: "Run and climb.\nMore.", HeroURL: "https://api.example.test/images/a.png", IconURL: "https://api.example.test/images/b.png", Published: true})
+	must(t, err)
+	p := page("/store/" + a.ID)
+	for _, want := range []string{`<meta property="og:title" content="Apes &#34;&amp;&#34; &lt;script&gt; on Noculus">`, `og:description" content="Run and climb."`, `og:image" content="https://api.example.test/images/a.png"`, "summary_large_image", `og:url" content="https://api.example.test/store/` + a.ID} {
+		if !strings.Contains(p, want) {
+			t.Errorf("%s is missing in %s", want, p)
+		}
+	}
+	hidden, err := w.s.Store.CreateApp(t.Context(), store.App{PackageName: "com.example.hidden", DisplayName: "Secret project"})
+	must(t, err)
+	for _, path := range []string{"/store/" + hidden.ID, "/store/1", "/", "/people/alice"} {
+		if p := page(path); strings.Contains(p, "Secret") || !strings.Contains(p, `og:title" content="Noculus"`) || strings.Contains(p, "og:title\" content=\"alice") {
+			t.Error(path, p)
+		}
+	}
+}
