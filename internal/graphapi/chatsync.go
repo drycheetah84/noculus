@@ -57,14 +57,15 @@ type chatSync struct {
 }
 
 type taskPayload struct {
-	ThreadID  json.Number `json:"thread_id"`
-	ThreadKey json.Number `json:"thread_key"`
-	ThreadFB  json.Number `json:"thread_fbid"`
-	OTID      json.Number `json:"otid"`
-	Text      string      `json:"text"`
-	SendType  int         `json:"send_type"`
-	Sticker   json.Number `json:"sticker_id"`
-	ReadUntil json.Number `json:"last_read_watermark_ts"`
+	ThreadID  json.Number   `json:"thread_id"`
+	ThreadKey json.Number   `json:"thread_key"`
+	ThreadFB  json.Number   `json:"thread_fbid"`
+	OTID      json.Number   `json:"otid"`
+	Text      string        `json:"text"`
+	SendType  int           `json:"send_type"`
+	Sticker   json.Number   `json:"sticker_id"`
+	Files     []json.Number `json:"attachment_fbids"`
+	ReadUntil json.Number   `json:"last_read_watermark_ts"`
 	Wait      *struct {
 		Last int64  `json:"last"`
 		Rest string `json:"rest"`
@@ -207,8 +208,17 @@ func (x *chatSync) thread(key string) (store.Group, error) {
 // say sends a message and returns its chat, or "" if it can't be sent.
 func (x *chatSync) say(key string, in taskPayload) (string, error) {
 	sticker := in.Sticker.String()
+	if len(in.Files) > 0 {
+		ids := make([]string, len(in.Files))
+		for i, id := range in.Files {
+			ids[i] = id.String()
+		}
+		if sticker = x.keepFiles(ids); sticker == "" {
+			return "", x.err
+		}
+	}
 	if strings.TrimSpace(in.Text) == "" && sticker == "" || in.OTID == "" || len(in.OTID) > 40 {
-		return "", nil // pictures and voice messages can't be sent yet
+		return "", nil
 	}
 	g, err := x.thread(key)
 	if errors.Is(err, store.ErrNotFound) {
@@ -294,7 +304,7 @@ func (x *chatSync) thisChat(c store.Chat, us []store.User, read map[string]time.
 	}
 	at, snippet := c.Last.CreatedAt.UnixMilli(), c.Last.Body
 	if snippet == "" && c.Last.StickerID != "" {
-		snippet = "Sticker"
+		snippet = x.s.inPlaceOfText(x.ctx, c.Last.StickerID)
 	}
 	if snippet != "" && c.Last.Sender == x.viewer.OculusID {
 		snippet = "You: " + snippet
@@ -347,7 +357,7 @@ func (x *chatSync) messages(c store.Chat, key int64, n int) {
 	if more {
 		ms = ms[1:]
 	}
-	var guesses, rows [][]any
+	var guesses, rows, files [][]any
 	from, to := c.Group.CreatedAt.UnixMilli(), c.Group.CreatedAt.UnixMilli()
 	first, last := "", ""
 	for i, m := range ms {
@@ -367,15 +377,32 @@ func (x *chatSync) messages(c store.Chat, key int64, n int) {
 		} else {
 			guesses = append(guesses, []any{key, client, id})
 		}
-		text := m.Body
-		if strings.TrimSpace(text) == "" {
+		var text any = m.Body
+		shows := 1 // what the bubble has: text 1, picture or video 2, recording 4
+		if strings.TrimSpace(m.Body) == "" {
 			text = "Sticker" // Noculus has no sticker pictures
 		}
-		rows = append(rows, []any{key, at, id, client, text, number(m.Sender), fromServer, statusReceived, m.ID})
+		for k, f := range x.s.ChatFiles(x.ctx, m.StickerID) {
+			kind, preview := 6, any(nil)
+			switch f.Kind {
+			case "image":
+				kind, shows, preview = 2, 2, f.URL
+			case "video":
+				kind, shows, preview = 4, 2, f.URL
+			case "audio":
+				kind, shows = 5, 4
+			}
+			if m.Body == "" {
+				text = nil
+			}
+			files = append(files, []any{key, at, id, f.ID, kind, f.Name, f.size, k, f.URL, f.Mime, f.millis, preview, f.w, f.h, fromServer})
+		}
+		rows = append(rows, []any{key, at, id, client, text, number(m.Sender), fromServer, statusReceived, m.ID, shows})
 	}
 	// The message that the headset showed while it was being sent.
 	x.p.Exec(`DELETE FROM messages WHERE thread_key=? AND offline_threading_id=? AND message_id<>?`, guesses...)
-	x.p.Exec(`INSERT OR REPLACE INTO messages(thread_key, timestamp_ms, message_id, offline_threading_id, text, sender_id, authority_level, send_status, send_status_v2, send_status_v3, displayed_content_types, primary_sort_key, secondary_sort_key) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?8,?8,1,?2,?9)`, rows...)
+	x.p.Exec(`INSERT OR REPLACE INTO messages(thread_key, timestamp_ms, message_id, offline_threading_id, text, sender_id, authority_level, send_status, send_status_v2, send_status_v3, displayed_content_types, primary_sort_key, secondary_sort_key) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?8,?8,?10,?2,?9)`, rows...)
+	x.p.Exec(`INSERT OR REPLACE INTO attachments(thread_key, timestamp_ms, message_id, attachment_fbid, attachment_type, filename, filesize, attachment_index, has_media, playable_url, playable_url_mime_type, playable_duration_ms, preview_url, preview_url_mime_type, preview_width, preview_height, authority_level) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,1,?9,?10,?11,?12,?10,?13,?14,?15)`, files...)
 	x.p.Exec(`DELETE FROM messages_ranges_v2__generated WHERE thread_key=?`, []any{key})
 	x.p.Exec(`INSERT INTO messages_ranges_v2__generated(thread_key, _min_timestamp_ms, _min_message_id, _has_more_before, _max_timestamp_ms, _max_message_id) VALUES(?,?,?,?,?,?)`, []any{key, from, first, more, to, last})
 }

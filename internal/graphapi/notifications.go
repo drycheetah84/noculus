@@ -168,7 +168,7 @@ func (s *Service) sendOnce(ctx context.Context, g store.Group, from, body, stick
 	// (MQTT with their sync engine), so the website shows the conversation.
 	link := "systemux://browser?uri=" + url.QueryEscape(s.PublicBaseURL+"/chats/"+g.ID)
 	if strings.TrimSpace(text) == "" {
-		text = "Sent a sticker"
+		text = s.inPlaceOfText(ctx, sticker)
 	}
 	if !g.IsDirect && g.Name != "" {
 		title += " in " + g.Name

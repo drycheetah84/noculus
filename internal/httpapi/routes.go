@@ -56,6 +56,7 @@ func (s *Server) deviceServiceRoutes(mux *http.ServeMux) {
 
 	// Files
 	mux.HandleFunc("GET /media/", s.handleMedia)
+	mux.HandleFunc("GET /media/chat/{id}/{key}", s.handleChatFile)
 	mux.HandleFunc("GET /api/v1/me/media", s.handleMediaList)
 	mux.HandleFunc("POST /api/v1/me/media", s.handleMediaUpload)
 	mux.HandleFunc("DELETE /api/v1/me/media/{id}", s.handleMediaDelete)

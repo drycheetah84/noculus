@@ -71,6 +71,12 @@ export async function personPage(name) {
 
 // ---------- messages ----------
 
+// shown is a voice message, picture or other file in a chat.
+const shown = f => f.kind === 'audio' ? h('audio', {controls: '', preload: 'metadata', src: f.url}) :
+  f.kind === 'video' ? h('video', {controls: '', preload: 'metadata', src: f.url}) :
+  f.kind === 'image' ? h('a', {href: f.url, target: '_blank'}, h('img', {src: f.url, alt: 'Picture', loading: 'lazy'})) :
+  h('a', {href: f.url}, f.name || 'File');
+
 export async function chatsPage(id) {
   const [{chats}, chat] = await Promise.all([api('GET', '/web/chats'), id && api('GET', '/web/chats/' + encodeURIComponent(id))]);
   const face = c => c.direct ? avatar({name: c.name, photo: c.picture}) : h('span.avatar', line('user'));
@@ -98,7 +104,7 @@ function thread(id, chat, face) {
       const p = who[m.sender_id], mine = p?.you === 'self', fresh = !before || new Date(m.created_at) - new Date(before.created_at) > 3600e3;
       if (fresh) log.append(h('p.when', day(m.created_at) === day(new Date()) ? time(m.created_at) : day(m.created_at) + ', ' + time(m.created_at)));
       if (!mine && !chat.direct && (fresh || before.sender_id !== m.sender_id)) log.append(h('p.by', p?.name || 'Former member'));
-      log.append(h('p.say' + (mine ? '.mine' : ''), {title: time(m.created_at)}, m.body || 'Sticker'));
+      log.append(h('p.say' + (mine ? '.mine' : ''), {title: time(m.created_at)}, m.files ? m.files.map(shown) : m.body || 'Sticker'));
       last = m.id; before = m;
       document.querySelector('.threads [aria-current] p')?.replaceChildren((mine ? 'You: ' : '') + (m.body || 'Sticker'));
     }

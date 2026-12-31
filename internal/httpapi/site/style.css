@@ -252,6 +252,8 @@ main .seek input{height:44px;padding-left:44px}
 .log>:first-child{margin-top:auto}
 .say{max-width:min(75%,560px);padding:8px 14px;border-radius:18px;background:var(--well);line-height:22px;white-space:pre-wrap;overflow-wrap:anywhere}
 .say.mine{align-self:flex-end;background:var(--blue);color:#fff}
+.say img,.say video{display:block;max-width:100%;max-height:360px;border-radius:12px}
+.say audio{display:block;width:280px;max-width:100%}
 .when{align-self:center;padding:12px 0 4px;color:var(--soft);font-size:13px}
 .by{padding:8px 14px 0;color:var(--soft);font-size:13px}
 .write{display:flex;gap:8px;align-items:flex-end;padding-top:12px}

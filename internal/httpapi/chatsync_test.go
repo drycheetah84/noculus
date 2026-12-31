@@ -161,6 +161,40 @@ func TestHeadsetChat(t *testing.T) {
 	b.sync("q")
 	b.expect("2 Crew all here", `SELECT thread_type, thread_name, snippet FROM threads WHERE thread_key=?`, g)
 
+	// A voice message: upload it, then send its ID.
+	up := func(token, ns, mime string, data string) string {
+		r := httptest.NewRequest("POST", "/"+ns+"/7AD206EA-"+mime[:5], strings.NewReader(data))
+		r.ContentLength = -1 // it comes in chunks
+		r.Header.Set("Authorization", "OAuth "+token)
+		r.Header.Set("X-Entity-Length", fmt.Sprint(len(data)))
+		r.Header.Set("X-Entity-Type", mime)
+		r.Header.Set("Offset", "0")
+		rec := httptest.NewRecorder()
+		w.h.ServeHTTP(rec, r)
+		var out struct {
+			ID json.Number `json:"media_id"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || !strings.Contains(rec.Body.String(), `"media_id":`+out.ID.String()) {
+			t.Fatal(rec.Code, rec.Body, err)
+		}
+		return out.ID.String()
+	}
+	voice := up(w.ta, "messenger_audio", "audio/mp4", "\x00\x00\x00\x6cmoov....mvhd\x00\x00\x00\x0011112222\x00\x00\x03\xe8\x00\x00\x07\xd0the rest of the recording")
+	a.add("46", `{"otid":"77","send_type":3,"attachment_fbids":[`+voice+`],"thread_id":`+bID+`}`)
+	a.sync("q")
+	a.expect("5 audio/mp4 2000 4", `SELECT a.attachment_type, a.playable_url_mime_type, a.playable_duration_ms, m.displayed_content_types FROM attachments a JOIN messages m USING(message_id) WHERE m.offline_threading_id='77' AND m.text IS NULL`)
+	a.expect("You: Voice message", `SELECT snippet FROM threads WHERE thread_key=?`, bID)
+	b.sync("noculus_wait")
+	link := b.rows(`SELECT playable_url FROM attachments`)
+	if r := w.call("GET", strings.TrimPrefix(link, "https://api.example.test"), "", nil); r.code != 200 || !strings.Contains(string(r.raw), "mvhd") {
+		t.Fatal(link, r.code)
+	}
+	w.want(404, w.call("GET", "/media/chat/"+voice+"/"+strings.Repeat("0", 32), "", nil))
+	// Nobody sends what somebody else uploaded.
+	b.add("46", `{"otid":"78","send_type":3,"attachment_fbids":[`+up(w.ta, "messenger_image", "image/png", "x")+`],"thread_id":`+aID+`}`)
+	b.sync("q")
+	b.expect("0", `SELECT count(*) FROM messages WHERE offline_threading_id='78' AND send_status=2`)
+
 	// What can't be sent is marked, and doesn't block the queue.
 	guess("5", "")
 	a.add("46", `{"otid":"5","send_type":3,"attachment_fbids":[1],"thread_id":`+bID+`}`)

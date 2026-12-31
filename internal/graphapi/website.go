@@ -288,7 +288,7 @@ func (s *Service) Chats(ctx context.Context, u store.User) ([]Obj, error) {
 		v := x.chatView(c.Group)
 		text := c.Last.Body
 		if text == "" && c.Last.StickerID != "" {
-			text = "Sticker"
+			text = s.inPlaceOfText(ctx, c.Last.StickerID)
 		}
 		v["last"], v["mine"], v["at"], v["unread"] = clip(text, 200), c.Last.Sender == u.OculusID, c.Last.CreatedAt, c.Unread
 		out = append(out, v)
@@ -322,7 +322,18 @@ func (s *Service) Chat(ctx context.Context, u store.User, id string, after int64
 	}
 	x.fail(err)
 	o := x.chatView(g)
-	o["messages"], o["closed"] = ms, x.closed(g)
+	type message struct {
+		store.Message
+		Files []ChatFile `json:"files,omitempty"`
+	}
+	list := make([]message, len(ms))
+	for i, m := range ms {
+		list[i] = message{m, s.ChatFiles(ctx, m.StickerID)}
+		if len(list[i].Files) > 0 && m.Body == "" { // for clients that only know text
+			list[i].Body = s.inPlaceOfText(ctx, m.StickerID)
+		}
+	}
+	o["messages"], o["closed"] = list, x.closed(g)
 	return o, x.err
 }
 

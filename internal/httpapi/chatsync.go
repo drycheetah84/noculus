@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/quest-private/meta-backend/internal/graphapi"
+	"github.com/quest-private/meta-backend/internal/store"
 )
 
 // The headset's own chat screen (SocialPlatform) keeps its messages in a
@@ -148,4 +149,20 @@ func sameHome(a, b string) bool {
 		return x.Equal(y)
 	}
 	return x.Mask(net.CIDRMask(64, 128)).Equal(y.Mask(net.CIDRMask(64, 128)))
+}
+
+// handleChatFile serves a voice message or picture to whoever has its address.
+func (s *Server) handleChatFile(w http.ResponseWriter, r *http.Request) {
+	f, err := s.Graph.OpenChatFile(r.Context(), r.PathValue("id"), r.PathValue("key"))
+	if err != nil {
+		s.fail(w, r, store.ErrNotFound)
+		return
+	}
+	typ, name := asStringAny(f.Data["mime"]), ""
+	if !(strings.HasPrefix(typ, "audio/") || strings.HasPrefix(typ, "video/") || strings.HasPrefix(typ, "image/") && !strings.Contains(typ, "svg")) {
+		typ, name = "application/octet-stream", f.ID // shown nowhere, only offered as a download
+	}
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	w.Header().Set("Cache-Control", "private, max-age=86400")
+	s.serveBlob(w, r, asStringAny(f.Data["path"]), name, typ, f.CreatedAt)
 }

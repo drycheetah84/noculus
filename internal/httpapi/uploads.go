@@ -217,7 +217,11 @@ func (s *Server) handleResumable(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	reply := map[string]any{"h": handlePrefix + rec.ID, "handle": handlePrefix + rec.ID, "media_id": rec.ID, "upload_id": rec.ID}
+	mediaID := any(rec.ID)
+	if n, err := strconv.ParseInt(rec.ID, 10, 64); err == nil && strings.HasPrefix(ns, "messenger_") {
+		mediaID = n // the chat engine only takes a number
+	}
+	reply := map[string]any{"h": handlePrefix + rec.ID, "handle": handlePrefix + rec.ID, "media_id": mediaID, "upload_id": rec.ID}
 	if strings.Contains(ns, "video") {
 		reply["video_id"] = rec.ID
 	}
