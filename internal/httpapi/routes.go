@@ -110,6 +110,10 @@ func (s *Server) deviceServiceRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /get_accounts_center_cookie", s.handleNoCookie)
 	mux.HandleFunc("POST /get_accounts_center_cookie", s.handleNoCookie)
 
+	// There is no push service to register with; headsets poll.
+	mux.HandleFunc("POST /push_token_register", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{"success": true})
+	})
 	mux.HandleFunc("/", s.handleFallback)
 }
 

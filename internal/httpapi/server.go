@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -189,6 +190,7 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 		ctx, cancel := context.WithTimeout(ctx, limit)
 		defer cancel()
 		r = r.WithContext(ctx)
+		r = s.tidyPath(r)
 		rid := r.Header.Get("X-Request-Id")
 		if rid == "" {
 			rid = requestID()
@@ -219,6 +221,29 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 		}()
 		next.ServeHTTP(sw, r)
 	})
+}
+
+var graphVersion = regexp.MustCompile(`^/v\d+(\.\d+)?/`)
+
+// tidyPath accepts what Meta's servers accept: some system apps write
+// "//graphql", and some put a version before the path. Redirecting them, as
+// the router would, makes them lose the body of a POST.
+func (s *Server) tidyPath(r *http.Request) *http.Request {
+	p := r.URL.Path
+	for strings.Contains(p, "//") {
+		p = strings.ReplaceAll(p, "//", "/")
+	}
+	if v := graphVersion.FindString(p); v != "" {
+		if _, pattern := s.mux.Handler(&http.Request{Method: r.Method, URL: &url.URL{Path: p}, Host: "x"}); pattern == "/" {
+			p = p[len(v)-1:]
+		}
+	}
+	if p == r.URL.Path {
+		return r
+	}
+	c := r.Clone(r.Context())
+	c.URL.Path, c.URL.RawPath = p, ""
+	return c
 }
 
 func (s *Server) recordRequest(method, path string, status int) {
