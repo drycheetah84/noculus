@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/quest-private/meta-backend/internal/auth"
@@ -22,6 +23,7 @@ type Service struct {
 	Auth          *auth.Service
 	PKI           *pki.Authority
 	Blob          *blob.Store
+	certs         sync.Map // certificate hashes of builds by SHA-256
 	Log           *slog.Logger
 	PublicBaseURL string
 	// OpenRegistration allows developers to create test users.

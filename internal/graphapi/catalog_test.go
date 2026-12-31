@@ -63,7 +63,7 @@ type world struct {
 func newWorld(t *testing.T) *world {
 	st := &store.Store{Pool: testDB(t)}
 	ah := &auth.Service{Store: st, UserTTL: time.Hour}
-	w := &world{t: t, st: st, s: NewService(st, ah, nil, nil, slog.New(slog.DiscardHandler), "https://api.example.test")}
+	w := &world{t: t, st: st, s: NewService(st, ah, nil, testBlobs(t), slog.New(slog.DiscardHandler), "https://api.example.test")}
 	ctx := context.Background()
 	reg := func(n string) (store.User, string) {
 		u, tok, err := ah.Register(ctx, n+"@example.test", n, strings.ToUpper(n), "correct horse battery")

@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"strconv"
 
+	"github.com/quest-private/meta-backend/internal/apksig"
 	"github.com/quest-private/meta-backend/internal/store"
 )
 
@@ -221,6 +222,27 @@ func (x *exec) iapEntitlements(app string) []Obj {
 	return out
 }
 
+// certHash is the hash of the certificate that signed a build. The headset's
+// installer refuses a download whose certificate has another one, so an empty
+// answer makes every installation fail.
+func (s *Service) certHash(b store.Binary) string {
+	if h, ok := s.certs.Load(b.SHA256); ok {
+		return h.(string)
+	}
+	f, size, err := s.Blob.Open(b.BlobPath)
+	if err != nil {
+		s.Log.Error("build not readable", "binary", b.ID, "err", err)
+		return ""
+	}
+	defer f.Close()
+	h, err := apksig.Hash(f, size)
+	if err != nil {
+		s.Log.Warn("no certificate in this build, headsets can't install it", "binary", b.ID, "err", err)
+	}
+	s.certs.Store(b.SHA256, h)
+	return h
+}
+
 func (x *exec) binaryFull(a store.App, b store.Binary) Obj {
 	uri := x.s.publicBinaryURI(b.ID)
 	m := meta(a)
@@ -232,7 +254,7 @@ func (x *exec) binaryFull(a store.App, b store.Binary) Obj {
 		"size": b.Size, "download_size": strconv.FormatInt(b.Size, 10), "required_space": b.Size * 2, "sha256": b.SHA256, "checksum_hash": b.SHA256,
 		"uri": uri, "download_uri": uri, "fallback_uris": []string{uri}, "file_name": b.PackageName + ".apk", "release_date": unix(b.CreatedAt), "created_date": unix(b.CreatedAt), "is_debuggable": false, "total_installed_space": b.Size * 2,
 		"can_use_external_storage": true, "is_update_required": false, "target_android_sdk_version": 32, "head_tracking": "ALLOW_6DOF", "permissions": perms,
-		"apk_cert_signature": m["apk_cert_signature"], "encrypted_binary": nil, "compression_patch": nil, "obb_binary": nil, "environment_metadata": nil,
+		"apk_cert_signature": func() any { return x.s.certHash(b) }, "encrypted_binary": nil, "compression_patch": nil, "obb_binary": nil, "environment_metadata": nil,
 		"dependency_configs": conn(nil), "shader_blob_v0": conn(nil), "shader_blob_final": conn(nil),
 		"entitlement_id": a.ID, "entitlement_is_cloud_backup_enabled": true, "entitlement_is_parental_controls_launch_restricted": false,
 		"entitlement_is_update_required": false, "entitlement_launch_rule_failure": 0,
