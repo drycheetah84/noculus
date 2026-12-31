@@ -5,6 +5,7 @@ The server answers every call that was found in the system apps of firmware 5314
 ## Left on the server
 - [ ] Try it on a headset. Watch `GET /admin/v1/unknown-operations` and the `unresolved` log lines.
 - [ ] Live updates: GraphQL subscriptions over a socket and MQTT push
+- [ ] Messages in the headset's own chat screen. `SocialPlatform` syncs them with msys over MQTT (`edge-mqtt.facebook.com:443`, topics `/ls_req` and `/ls_resp`), not GraphQL. Notifications open the website's chat in the browser until then
 - [ ] Reply fields of `/account_migration_status_query` and `/user_checks*` are a best guess
 - [ ] Content ratings and age ratings for Store apps
 - [ ] Rate limits per route, object storage, encrypted PKI at rest, dashboards

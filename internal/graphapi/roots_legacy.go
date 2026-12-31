@@ -448,10 +448,11 @@ var fixedDocs = map[string]string{
 	"9568737829816919":  `{xoc_oculus_cloud_backup_for_restore{` + restoreFields + `}}`,
 	"26413050195007401": `{xoc_delete_all_user_cloud_backups{deleted_count}}`,
 	// VrShell: silent and visible notifications every 30 s, all of them after
-	// a start, and its push token
+	// a start, that one was seen, and its push token
 	"3785908261537705": `{notifications: shell_notifications{edges{node{` + shellNotificationFields + `}}}}`,
 	"9598711796827800": `{notifications: shell_notifications{edges{node{` + shellNotificationFields + `}}}}`,
 	"9274201842626448": `{notifications: shell_notifications{edges{node{` + shellNotificationFields + `}}}}`,
+	"28001289549517065": `{shell_seen{success}}`,
 	"7453235678045498": `{shell_push_token{success}}`,
 	// SystemUX
 	"5131371946900072":  `{node{rendered_notification category_pref{title} sender{id} app_pref{state} notification_request{application{id}}}}`,

@@ -2,6 +2,8 @@ package graphapi
 
 import (
 	"context"
+	"errors"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -103,6 +105,22 @@ func shellNotification(r store.Record, popUp bool) Obj {
 			"use_deeplink": true, "deeplink_uri": link, "extra_data": "{}", "destination": Obj{"package": "", "launch_params": ""}}}
 }
 
+// shellSeen keeps what the headset says about a notification that it showed.
+func shellSeen(x *exec, u *store.User) any {
+	in, _ := x.args["input_data"].(map[string]any)
+	if in == nil {
+		in = x.args
+	}
+	r, err := x.s.Store.RecordByID(x.ctx, "notification", scalar(in["notification"]))
+	if errors.Is(err, store.ErrNotFound) || err == nil && r.UserID != u.ID {
+		return Obj{"success": false} // replaced by a newer one, or gone
+	}
+	if x.ok(err) && r.Status == "PENDING" && scalar(in["seen_state"]) == "SEEN_AND_READ" {
+		x.fail(x.s.Store.SetRecordStatus(x.ctx, "notification", r.ID, "READ"))
+	}
+	return success
+}
+
 // brief tells somebody's headset about something that they also see elsewhere.
 // A newer one about the same thing replaces it.
 func (s *Service) brief(ctx context.Context, to store.User, kind, about, title, message, deeplink string) {
@@ -141,6 +159,9 @@ func (s *Service) send(ctx context.Context, g store.Group, from, body, sticker s
 		return id, nil
 	}
 	title, text := s.nameOf(ctx, from), body
+	// The headset's own chat screen gets messages over a connection to Meta
+	// (MQTT with their sync engine), so the website shows the conversation.
+	link := "systemux://browser?uri=" + url.QueryEscape(s.PublicBaseURL+"/chats/"+g.ID)
 	if strings.TrimSpace(text) == "" {
 		text = "Sent a sticker"
 	}
@@ -149,7 +170,7 @@ func (s *Service) send(ctx context.Context, g store.Group, from, body, sticker s
 	}
 	for _, t := range us {
 		if t.ID != from {
-			s.brief(ctx, t, "CHAT", g.ID, title, text, "systemux://aui-communicator")
+			s.brief(ctx, t, "CHAT", g.ID, title, text, link)
 		}
 	}
 	return id, nil

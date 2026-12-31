@@ -151,6 +151,7 @@ var noPrompt = constant(Obj{"prompts": []Obj{}, "flow_action": nil})
 
 var serviceRoots = map[string]rootFunc{
 	"shell_notifications": authed(shellNotifications),
+	"shell_seen":          authed(shellSeen),
 	"shell_push_token":    constant(success), // there is no push service; the shell polls
 	// ----- consent: this server asks for none -----
 	"fetch_prompts_untyped":               noPrompt,

@@ -103,7 +103,8 @@ func TestShellNotifications(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if n := poll(w.tb); len(n) != 1 || at(n[0], "rendered_notification.message") != "Are you there?" || len(poll(w.ta)) != 0 {
+	if n := poll(w.tb); len(n) != 1 || at(n[0], "rendered_notification.message") != "Are you there?" || len(poll(w.ta)) != 0 ||
+		at(n[0], "rendered_notification.deeplink_uri") != "systemux://browser?uri=https%3A%2F%2Fapi.example.test%2Fchats%2F"+id {
 		t.Fatal(n)
 	}
 	if n := w.shown(w.tb, docBoot, map[string]any{"includedInFeed": "true"}); len(n) != 1 {
@@ -131,6 +132,17 @@ func TestShellNotifications(t *testing.T) {
 	}
 	if n := poll(w.tb); len(n) != 0 {
 		t.Fatal(n)
+	}
+	w.s.Notify(ctx, w.b.ID, "ADMIN", "Hello", "", "", nil)
+	one := poll(w.tb)[0]["id"]
+	seen := func(token string) any {
+		return at(w.doc(token, "28001289549517065", map[string]any{"input_data": map[string]any{"client_mutation_id": "1", "notification": one, "seen_state": "SEEN_AND_READ"}}), "data.shell_seen.success")
+	}
+	if seen(w.ta) != false || seen(w.tb) != true {
+		t.Fatal("seen")
+	}
+	if r, err := w.st.RecordByID(ctx, "notification", one.(string)); err != nil || r.Status != "READ" {
+		t.Fatal(r, err)
 	}
 	w.same(w.doc(w.tb, "7453235678045498", map[string]any{"data": map[string]any{"token": "x"}}), "data.shell_push_token.success", true)
 }
