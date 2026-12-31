@@ -31,6 +31,7 @@ jobs:
       - name: Deploy over SSH
         env:
           SSHPASS: ${{ secrets.SERVER_PASSWORD }}
+          DNS_TOKEN: ${{ secrets.CLOUDFLARE_DNS_TOKEN }}
         run: |
           if [ -z "$SSHPASS" ]; then echo '::notice::SERVER_PASSWORD is not set, so nothing was deployed.'; exit; fi
           # The password is only sent to a server whose key is known.
@@ -41,6 +42,7 @@ jobs:
           fi
           command -v sshpass > /dev/null || { sudo apt-get update -q; sudo apt-get install -qy sshpass; }
           remote() { sshpass -e ssh -o UserKnownHostsFile=deploy/known_hosts -o StrictHostKeyChecking=yes -o PubkeyAuthentication=no "$LOGIN@$SERVER" "$@"; }
+          (umask 077; printf %s "$DNS_TOKEN" > "$RUNNER_TEMP/bundle/cloudflare-token")
           tar -cz -C "$RUNNER_TEMP/bundle" . |
             remote 'set -e; umask 077; new=$(mktemp -d); trap "rm -rf $new" EXIT; tar -xz -C "$new"; bash "$new/remote.sh"'
       - name: Ask it from outside
@@ -61,7 +63,7 @@ jobs:
             check $h 200 "$(status https://$h.fluxless.net/readyz)"
           done
           # Only a note: headsets without -presence don't need it.
-          gate=https://gateway.fluxless.net/readyz
+          gate=https://gw.fluxless.net:8443/readyz
           for _ in $(seq 6); do [ "$(status $gate)" = 200 ] && break; sleep 5; done
           echo "gateway: $(status $gate) $(curl -sS --max-time 10 -o /dev/null $gate 2>&1 | cut -c1-150)"
           check 'metrics' 404 "$(status $site/metrics)"

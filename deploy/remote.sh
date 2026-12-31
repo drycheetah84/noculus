@@ -36,11 +36,19 @@ echo "META_PATCH_HOSTS=$hosts" >> .env
 # Cloudflare refuses.
 echo 'META_PATCH_STRINGS=Metacam:facebook.com=fluxless.net,SocialPlatform:Content-Length=X-Content-Size' >> .env
 # Only for headsets flashed with --presence.
-echo 'META_PATCH_BUNDLES=com.meta.quest:gateway.facebook.com=gateway.fluxless.net' >> .env
+echo 'META_PATCH_BUNDLES=com.meta.quest:gateway.facebook.com=gw.fluxless.net:8443' >> .env
 # Its live connection doesn't pass through Cloudflare, so this name points at
-# the machine itself. Using the port needs one setting from an administrator:
-#   echo net.ipv4.ip_unprivileged_port_start=443 | sudo tee /etc/sysctl.d/50-noculus.conf && sudo sysctl --system
-{ echo 'META_GATEWAY_LISTEN=:443'; echo 'META_GATEWAY_HOST=gateway.fluxless.net'; } >> .env
+# the machine itself. Ports below 1024 need an administrator.
+{ echo 'META_GATEWAY_LISTEN=:8443'; echo 'META_GATEWAY_HOST=gw.fluxless.net'; } >> .env
+sed -i '/^META_CLOUDFLARE_TOKEN=/d' .env
+if [ -s "$new/cloudflare-token" ]; then
+  key=$(tr -d '[:space:]' < "$new/cloudflare-token")
+  [[ $key =~ ^[A-Za-z0-9_-]+$ ]] || { echo 'CLOUDFLARE_DNS_TOKEN looks wrong.'; exit 1; }
+  echo "META_CLOUDFLARE_TOKEN=$key" >> .env
+  echo 'The key for DNS is there.'
+else
+  echo 'No CLOUDFLARE_DNS_TOKEN, so the gateway gets no certificate.'
+fi
 sed -i '/^META_REGISTRATION_CODE=/d' .env # sign-up is open now
 
 # The first install kept its data in PostgreSQL. Don't leave accounts behind there.
@@ -142,6 +150,11 @@ echo 'User services that failed:'
 systemctl --user list-units --failed --plain --no-legend
 echo 'Running:'
 systemctl --user list-units --type=service --state=running --plain --no-legend | awk '{print $1}' | xargs
-echo "Lowest port for everybody: $(cat /proc/sys/net/ipv4/ip_unprivileged_port_start)"
-if ss -ltn | grep -q ':443 '; then echo 'Port 443: in use'; else echo 'Port 443: nobody listens'; fi
-if curl -s -k --max-time 5 -o /dev/null --resolve gateway.fluxless.net:443:127.0.0.1 https://gateway.fluxless.net/readyz; then echo 'Gateway: answers here'; else echo 'Gateway: no answer here'; fi
+if ss -ltn | grep -q ':8443 '; then echo 'Port 8443: open'; else echo 'Port 8443: nobody listens'; fi
+for _ in $(seq 20); do
+  gate=$(curl -s --max-time 5 -o /dev/null -w '%{http_code}' --resolve gw.fluxless.net:8443:127.0.0.1 https://gw.fluxless.net:8443/readyz || true)
+  [ "$gate" = 200 ] || [ ! -s "$new/cloudflare-token" ] && break
+  sleep 5
+done
+echo "Gateway from here: $gate"
+if [ "$gate" != 200 ]; then journalctl --user -u noculus.service -n 200 --no-pager -o cat | grep -E 'gateway' | tail -3 | cut -c1-400 || true; fi

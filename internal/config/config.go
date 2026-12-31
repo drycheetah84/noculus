@@ -32,8 +32,9 @@ type Config struct {
 	PatchHosts        string
 	PatchStrings      string
 	PatchBundles      string
-	GatewayListen     string // a port of its own for the gateway, such as ":443"
+	GatewayListen     string // a port of its own for the gateway, such as ":8443"
 	GatewayHost       string
+	CloudflareToken   string // edits the DNS of GatewayHost, for its certificate
 }
 
 func Load() (Config, error) {
@@ -60,6 +61,7 @@ func Load() (Config, error) {
 		PatchBundles:      os.Getenv("META_PATCH_BUNDLES"),
 		GatewayListen:     os.Getenv("META_GATEWAY_LISTEN"),
 		GatewayHost:       os.Getenv("META_GATEWAY_HOST"),
+		CloudflareToken:   os.Getenv("META_CLOUDFLARE_TOKEN"),
 	}
 	if c.AdminToken == "" {
 		return c, errors.New("META_ADMIN_TOKEN is required")

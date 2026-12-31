@@ -3,28 +3,35 @@ package httpapi
 import (
 	"context"
 	"crypto/tls"
+	"io"
+	"log"
 	"net"
 	"net/http"
 	"path/filepath"
 	"strings"
 	"time"
-
-	"golang.org/x/crypto/acme/autocert"
 )
 
 // Presence keeps one connection open in both directions, which Cloudflare
-// doesn't pass on. So the gateway also has a door of its own, straight on the
-// internet: META_GATEWAY_LISTEN (":443") for META_GATEWAY_HOST. Nothing else
-// answers there. The certificate comes from Let's Encrypt by itself.
+// doesn't pass on. So the gateway has a door of its own, straight on the
+// internet: META_GATEWAY_LISTEN (":8443") for META_GATEWAY_HOST. Nothing else
+// answers there. Its certificate needs META_CLOUDFLARE_TOKEN, a key that may
+// edit the DNS of the host's domain.
 
-// RunGateway keeps the door open until ctx ends. Without the right to use the
-// port, or while something else does, it tries again every minute.
+// RunGateway keeps the door open until ctx ends. While something else uses the
+// port, it tries again every minute.
 func (s *Server) RunGateway(ctx context.Context) {
 	host := s.Cfg.GatewayHost
 	if s.Cfg.GatewayListen == "" || host == "" {
 		return
 	}
-	certs := &autocert.Manager{Prompt: autocert.AcceptTOS, HostPolicy: autocert.HostWhitelist(host), Cache: autocert.DirCache(filepath.Join(s.Cfg.DataDir, "acme"))}
+	cert := &dnsCert{host: host, dir: filepath.Join(s.Cfg.DataDir, "acme"), token: s.Cfg.CloudflareToken, api: "https://api.cloudflare.com/client/v4"}
+	if cert.token == "" {
+		s.Log.Warn("the gateway has no key for Cloudflare, so its certificate can't be renewed")
+		cert.load()
+	} else {
+		go cert.keep(ctx, s.Log.Warn)
+	}
 	for {
 		l, err := net.Listen("tcp", s.Cfg.GatewayListen)
 		if err != nil {
@@ -36,7 +43,7 @@ func (s *Server) RunGateway(ctx context.Context) {
 				continue
 			}
 		}
-		srv := s.gatewayServer(certs.TLSConfig())
+		srv := s.gatewayServer(&tls.Config{GetCertificate: cert.get, MinVersion: tls.VersionTLS12})
 		go func() {
 			<-ctx.Done()
 			_ = srv.Close()
@@ -58,7 +65,7 @@ func (s *Server) gatewayServer(t *tls.Config) *http.Server {
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 		MaxHeaderBytes:    64 << 10,
-		ErrorLog:          nil,
+		ErrorLog:          log.New(io.Discard, "", 0), // scanners fail all day
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			name, _, _ := strings.Cut(r.Host, ":")
 			if !strings.EqualFold(name, host) {

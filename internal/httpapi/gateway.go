@@ -17,6 +17,7 @@ func (s *Server) gatewayRoutes(mux *http.ServeMux) {
 	seen := map[string]bool{}
 	for _, names := range patchLists(s.Cfg.PatchBundles) {
 		for _, host := range names {
+			host, _, _ := strings.Cut(host, ":") // a port may follow
 			if !seen[host] {
 				seen[host] = true
 				mux.HandleFunc(host+"/", s.handleGateway)
