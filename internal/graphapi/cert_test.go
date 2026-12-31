@@ -40,3 +40,24 @@ func testBlobs(t *testing.T) *blob.Store {
 	}
 	return b
 }
+
+// As GraphQLMethods in OCMS builds them.
+func TestInstallerAsksWithLists(t *testing.T) {
+	w := newWorld(t)
+	other := w.newApp("Other", "GAMES", `{}`)
+	params := func(version string) m {
+		return m{"fetch_all_assets": false, "includeLatestAvailableBinary": true, "params": m{"telemetry": nil, "app_params": []any{
+			m{"app_id": w.app.ID, "device_serial": nil, "installed_version_code": version, "target_version_code": nil, "has_source_stamp": false, "supported_patch_algorithms": []any{}, "for_pre_download": false, "installed_apk_cert_signature": nil},
+			m{"app_id": other.ID, "installed_version_code": "0"}, nil, "x",
+		}}}
+	}
+	for _, version := range []string{"0", "-1", "11"} {
+		d := w.call(w.ta, "EntitlementInstallData", params(version))
+		w.expect(at(d, "app_binary_updates.updates.0.app_id"), w.app.ID, "app to install, with version "+version)
+		w.expect(at(d, "app_binary_updates.updates.0.new_binary.__typename"), "AndroidBinary", "type of the build")
+		w.expect(at(d, "app_binary_updates.updates.0.new_binary.version_code"), 12, "version")
+	}
+	w.expect(at(w.call(w.ta, "EntitlementInstallData", params("12")), "app_binary_updates.updates"), []any{}, "already current")
+	d := w.call(w.ta, "AssetListAndBinaryIdQuery", m{"params": m{"telemetry": nil, "app_params": []any{m{"app_id": w.app.ID, "version_code": "12"}}}})
+	w.expect(at(d, "app_binary_info.info.0.binary.__typename"), "AndroidBinary", "assets")
+}

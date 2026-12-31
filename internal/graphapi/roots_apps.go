@@ -10,6 +10,27 @@ import (
 	"github.com/quest-private/meta-backend/internal/store"
 )
 
+// eachApp runs f with the arguments of every app in a query. The app manager
+// (OCMS) sends {"params": {"app_params": [{"app_id": ...}, ...]}}, also for a
+// single one; other callers name one app directly.
+func (x *exec) eachApp(f func()) {
+	list, ok := x.args["app_params"].([]any)
+	if !ok {
+		f()
+		return
+	}
+	all := x.args
+	defer func() { x.args = all }()
+	for i, v := range list {
+		one, _ := v.(map[string]any)
+		if one == nil || i == 1000 {
+			continue
+		}
+		x.args = one
+		f()
+	}
+}
+
 // requestedBinary returns the build an app_binary_info query asks for.
 func (x *exec) requestedBinary() (store.App, *store.Binary) {
 	if id := x.str("binary_id", "binaryID"); id != "" {
@@ -184,24 +205,30 @@ func (x *exec) itemApps() []store.App {
 
 var appRoots = map[string]rootFunc{
 	"app_binary_info": authed(func(x *exec, u *store.User) any {
-		a, b := x.requestedBinary()
-		if b == nil {
-			return Obj{"info": []Obj{}}
-		}
-		return Obj{"info": []Obj{{"binary": x.binaryFull(a, *b)}}}
+		info := []Obj{}
+		x.eachApp(func() {
+			if a, b := x.requestedBinary(); b != nil {
+				info = append(info, Obj{"binary": x.binaryFull(a, *b)})
+			}
+		})
+		return Obj{"info": info}
 	}),
 	"app_binary_updates": authed(func(x *exec, u *store.User) any {
-		a, ok := x.findApp()
-		if !ok || !x.entitled(a.ID) {
-			return Obj{"updates": []Obj{}}
-		}
-		b := x.latestBinary(a)
-		have := int64(x.integer(0, "installed_version_code"))
-		want := int64(x.integer(0, "target_version_code"))
-		if b == nil || b.VersionCode <= have || (want != 0 && want != b.VersionCode) {
-			return Obj{"updates": []Obj{}}
-		}
-		return Obj{"updates": []Obj{{"app_id": a.ID, "is_required": false, "application": x.appObj(a), "new_binary": x.binaryFull(a, *b), "patch": nil}}}
+		updates := []Obj{}
+		x.eachApp(func() {
+			a, ok := x.findApp()
+			if !ok || !x.entitled(a.ID) {
+				return
+			}
+			b := x.latestBinary(a)
+			have := int64(x.integer(0, "installed_version_code"))
+			want := int64(x.integer(0, "target_version_code"))
+			if b == nil || b.VersionCode <= have || (want != 0 && want != b.VersionCode) {
+				return
+			}
+			updates = append(updates, Obj{"app_id": a.ID, "is_required": false, "application": x.appObj(a), "new_binary": x.binaryFull(a, *b), "patch": nil})
+		})
+		return Obj{"updates": updates}
 	}),
 	"sync_device_manifest": authed(func(x *exec, u *store.User) any {
 		in, _ := x.args["app_library"].([]any)
