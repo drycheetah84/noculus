@@ -100,14 +100,16 @@ ingress:
 Y
   mv tunnel.yml.new tunnel.yml
 fi
-# One more name for each server of Meta's that patched apps ask for.
+# One more name for each server of Meta's that patched apps ask for. The chat
+# engine puts "web." and the domain of graph.facebook.com together itself.
+names="$hosts,web.facebook.com=web.fluxless.net"
 cp tunnel.yml tunnel.yml.old
 {
   sed -n '/^tunnel:/p; /^credentials-file:/p' tunnel.yml.old
   echo 'ingress:'
   echo '  - path: ^/metrics'
   echo '    service: http_status:404'
-  for h in "$name" $(tr ',' '\n' <<< "$hosts" | cut -d= -f2); do
+  for h in "$name" $(tr ',' '\n' <<< "$names" | cut -d= -f2); do
     echo "  - hostname: $h"
     echo "    service: http://127.0.0.1:$port"
   done
@@ -116,7 +118,7 @@ cp tunnel.yml tunnel.yml.old
 bin/cloudflared tunnel --config tunnel.yml ingress validate || { mv tunnel.yml.old tunnel.yml; exit 1; }
 if ! cmp -s tunnel.yml tunnel.yml.old; then
   id=$(sed -n 's/^tunnel: //p' tunnel.yml)
-  for h in $(tr ',' '\n' <<< "$hosts" | cut -d= -f2); do
+  for h in $(tr ',' '\n' <<< "$names" | cut -d= -f2); do
     # Refuses a name that points somewhere else already.
     dns=$(bin/cloudflared tunnel route dns "$id" "$h" 2>&1) || { echo "$dns"; mv tunnel.yml.old tunnel.yml; exit 1; }
     echo "$dns"

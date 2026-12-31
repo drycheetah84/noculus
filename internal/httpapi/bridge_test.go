@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -33,6 +34,14 @@ func TestBridge(t *testing.T) {
 		t.Fatal(r)
 	}
 	w.want(404, w.call("GET", "/bridge/result/"+id, code, nil))
+	w.want(503, w.call("POST", "/messaging/lightspeed/request?access_token="+w.ta, "", map[string]any{"a": w.ta}))
+	if r := w.want(200, w.call("GET", "/bridge/notes", code, nil)); len(r.j["notes"].([]any)) != 1 || strings.Contains(string(r.raw), w.ta) {
+		t.Fatal(string(r.raw))
+	}
+	w.want(404, w.call("GET", "/bridge/notes", w.ta, nil))
+	if sameHome("1.2.3.4", "1.2.3.5") || !sameHome("1.2.3.4", "1.2.3.4") || !sameHome("2001:db8:1:2::3", "2001:db8:1:2:9::1") || sameHome("2001:db8:1:2::3", "2001:db8:1:3::3") || sameHome("", "") {
+		t.Fatal("same home")
+	}
 	w.want(200, w.call("DELETE", "/bridge", host, nil))
 	w.want(404, w.call("POST", "/bridge/run", code, job))
 

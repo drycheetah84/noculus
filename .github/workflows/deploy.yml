@@ -56,7 +56,7 @@ jobs:
           check 'signing key' 200 "$(status $site/pki/server-signing.pub.pem)"
           check 'patches' 200 "$(status $site/patches.json)"
           check 'patcher' 200 "$(status $site/downloads/noculus-patcher-windows.exe)"
-          for h in gro grafb metagr realitylabs-noc graph-fallbk graph-hardware rupload; do
+          for h in gro grafb metagr realitylabs-noc graph-fallbk graph-hardware rupload web; do
             for _ in $(seq 24); do [ "$(status https://$h.fluxless.net/readyz)" = 200 ] && break; sleep 5; done
             check $h 200 "$(status https://$h.fluxless.net/readyz)"
           done

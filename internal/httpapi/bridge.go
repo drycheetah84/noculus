@@ -41,6 +41,7 @@ type bridgeResult struct {
 type bridge struct {
 	host, code [32]byte
 	born, seen time.Time
+	ip         string // of the computer
 	jobs       chan bridgeJob
 	open       map[string]chan bridgeResult // filled once
 	order      []string
@@ -93,6 +94,14 @@ func (s *Server) bridgeRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /bridge/next", s.bridgeNext)
 	mux.HandleFunc("POST /bridge/run", s.bridgeRun)
 	mux.HandleFunc("GET /bridge/result/{id}", s.bridgeResult)
+	mux.HandleFunc("GET /bridge/notes", func(w http.ResponseWriter, r *http.Request) {
+		if b := s.bridgeOf(w, r, false); b != nil {
+			s.bridges.mu.Lock()
+			ip := b.ip
+			s.bridges.mu.Unlock()
+			writeJSON(w, http.StatusOK, map[string]any{"notes": s.chatNotes.near(ip)})
+		}
+	})
 }
 
 func (s *Server) bridgeOpen(w http.ResponseWriter, r *http.Request) {
@@ -117,7 +126,7 @@ func (s *Server) bridgeOpen(w http.ResponseWriter, r *http.Request) {
 		}
 		host, code = again.Host, again.Code
 	}
-	b := &bridge{host: sha256.Sum256([]byte(host)), code: sha256.Sum256([]byte(code)), born: time.Now(), seen: time.Now(), jobs: make(chan bridgeJob, 4), open: map[string]chan bridgeResult{}}
+	b := &bridge{ip: clientIP(r), host: sha256.Sum256([]byte(host)), code: sha256.Sum256([]byte(code)), born: time.Now(), seen: time.Now(), jobs: make(chan bridgeJob, 4), open: map[string]chan bridgeResult{}}
 	s.bridges.mu.Lock()
 	s.bridges.sweep()
 	full := len(s.bridges.all) >= maxBridges

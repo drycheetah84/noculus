@@ -36,11 +36,12 @@ type Server struct {
 	StartedAt time.Time
 	mux       *http.ServeMux
 
-	logins  auth.Limiter // password sign-ins by account and address
-	pins    auth.Limiter // PIN checks by user, cast PINs by link
-	codes   auth.Limiter // sign-in codes made and guessed, by address
-	uploads keyLock
-	bridges bridges
+	logins    auth.Limiter // password sign-ins by account and address
+	pins      auth.Limiter // PIN checks by user, cast PINs by link
+	codes     auth.Limiter // sign-in codes made and guessed, by address
+	uploads   keyLock
+	bridges   bridges
+	chatNotes chatNotes
 
 	reqTotal     atomic.Uint64
 	inflight     atomic.Int64
