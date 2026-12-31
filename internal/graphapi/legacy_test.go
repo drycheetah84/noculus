@@ -203,3 +203,31 @@ func TestRemoteWipeStatus(t *testing.T) {
 		t.Fatal("only the headset may report")
 	}
 }
+
+// myUserProfile is the query that a real headset sent. Its reader gives up on
+// everything if a single object is a list, and friends then stay as they were.
+const myUserProfile = `viewer() { user { id, email, name, account_creation_time, notifications .notification_type(room_invite) .application_platform(android) .notification_is_read(false) .sent_after(0) { nodes { id, }, }, profile_photo.size(240x240) { name, uri, width, height, }, avatar_image.size(240x240) { name, uri, width, height, }, friend_requests_received_2 { count, }, friends { count, }, alias, is_pin_set, current_room { nodes { app { display_name, }, }, }, payment_methods { nodes { id, last4, card_type, }, }, all_payment_methods { nodes { id, last4, card_type, display_name, paypal_context, }, }, client_preference_data { type, value, }, reachability_data { type, value, }, }, privacy_audience_options .privacy_concept(REAL_WORLD_IDENTITY) as privacy_real_world_identity {identity_in_search_state,edges { is_currently_selected, is_default_option, node {base_state,included_users { count, nodes { id, },}, }}, }, privacy_audience_options .privacy_concept(CURRENT_ACTIVITY) as privacy_current_activity {identity_in_search_state,edges { is_currently_selected, is_default_option, node {base_state,included_users { count, nodes { id, },}, }}, }, privacy_audience_options .privacy_concept(FRIENDS) as privacy_friends {identity_in_search_state,edges { is_currently_selected, is_default_option, node {base_state,included_users { count, nodes { id, },}, }}, }, linked_accounts_info { facebook_account { friend_policy, facebook_id, facebook_email, needs_password_to_unlink, } }}`
+
+func TestMyUserProfile(t *testing.T) {
+	w := newWorld(t)
+	out := w.legacy(w.ta, myUserProfile, map[string]any{})
+	if out["error"] != nil || at(out, "viewer.user.alias") != "alice" {
+		t.Fatal(out)
+	}
+	for _, p := range []string{"user", "user.notifications", "user.friend_requests_received_2", "user.friends", "user.current_room", "user.payment_methods", "user.all_payment_methods",
+		"privacy_real_world_identity.edges.0.node.included_users", "privacy_current_activity.edges.0.node.included_users", "privacy_friends.edges.0.node.included_users"} {
+		if _, ok := at(out, "viewer."+p).(map[string]any); !ok {
+			t.Errorf("%s must be an object: %v", p, at(out, "viewer."+p))
+		}
+	}
+	for _, p := range []string{"user.notifications.nodes", "user.current_room.nodes", "user.client_preference_data", "user.reachability_data", "privacy_friends.edges", "privacy_friends.edges.0.node.included_users.nodes"} {
+		if _, ok := at(out, "viewer."+p).([]any); !ok {
+			t.Errorf("%s must be a list: %v", p, at(out, "viewer."+p))
+		}
+	}
+	for _, p := range []string{"user.profile_photo", "user.avatar_image", "linked_accounts_info"} {
+		if _, list := at(out, "viewer."+p).([]any); list {
+			t.Errorf("%s must not be a list", p)
+		}
+	}
+}
