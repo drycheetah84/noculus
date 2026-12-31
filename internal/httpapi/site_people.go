@@ -16,9 +16,14 @@ type webHandler func(w http.ResponseWriter, r *http.Request, u store.User) (any,
 
 // webFunc wraps a page's call: it needs a signed-in person and answers with
 // what the handler returns, nil being plain success.
-func (s *Server) webFunc(f webHandler) http.HandlerFunc {
+func (s *Server) webFunc(f webHandler) http.HandlerFunc { return s.pageFunc(s.webAuth, f) }
+
+// personFunc is webFunc for calls that the phone app makes as well.
+func (s *Server) personFunc(f webHandler) http.HandlerFunc { return s.pageFunc(s.personAuth, f) }
+
+func (s *Server) pageFunc(who func(http.ResponseWriter, *http.Request) *store.User, f webHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		u := s.webAuth(w, r)
+		u := who(w, r)
 		if u == nil {
 			return
 		}
@@ -63,7 +68,7 @@ func readWeb(r *http.Request, to any) error {
 }
 
 func (s *Server) sitePeopleRoutes(mux *http.ServeMux) {
-	on := func(pattern string, f webHandler) { mux.HandleFunc(pattern, s.webFunc(f)) }
+	on := func(pattern string, f webHandler) { mux.HandleFunc(pattern, s.personFunc(f)) }
 
 	on("GET /web/people", func(_ http.ResponseWriter, r *http.Request, u store.User) (any, error) {
 		if q := r.URL.Query().Get("q"); q != "" {
@@ -212,7 +217,7 @@ func (s *Server) sitePeopleRoutes(mux *http.ServeMux) {
 			return nil, err
 		}
 		l, err := s.Store.SignIns(r.Context(), u.ID)
-		here := hexToken(webToken(r))
+		here := hexToken(personToken(r))
 		ins := []map[string]any{}
 		for _, x := range l {
 			ins = append(ins, map[string]any{"id": x.ID, "kind": x.Kind, "headset": x.DeviceID != "", "since": x.Created, "used": x.LastUsed, "here": x.ID == here})
@@ -235,7 +240,7 @@ func (s *Server) sitePeopleRoutes(mux *http.ServeMux) {
 		if len(req.Next) < 8 {
 			return nil, graphapi.UserError("Use a password of at least 8 characters.")
 		}
-		err := s.Auth.ChangePassword(r.Context(), u, req.Current, req.Next, webToken(r))
+		err := s.Auth.ChangePassword(r.Context(), u, req.Current, req.Next, personToken(r))
 		if err == nil {
 			s.Store.Audit(r.Context(), u.ID, "user.password_change", u.ID, nil)
 		}

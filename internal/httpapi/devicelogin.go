@@ -83,9 +83,9 @@ func (s *Server) handleDeviceCode(w http.ResponseWriter, r *http.Request) {
 	data := map[string]any{"product": clip(info.Target, 60)}
 	if p, err := s.Auth.Resolve(ctx, info.Token); info.Token != "" && err == nil && p.DeviceID != "" {
 		if d, err := s.Store.DeviceByID(ctx, p.DeviceID); err == nil {
-			data["device_id"], data["device"] = d.ID, d.Model
+			data["device_id"], data["device"] = d.ID, store.ModelName(d.Model)
 			if n := len(d.Serial); n > 4 {
-				data["device"] = d.Model + " …" + d.Serial[n-4:]
+				data["device"] = store.ModelName(d.Model) + " …" + d.Serial[n-4:]
 			}
 		}
 	}
@@ -262,6 +262,12 @@ func (s *Server) handleDeviceApprove(w http.ResponseWriter, r *http.Request) {
 		if u, err = s.registerForDevice(w, r, req); err != nil {
 			return
 		}
+	} else if phoneToken(r) != "" && req.Login == "" { // the phone app is signed in already
+		p := s.personAuth(w, r)
+		if p == nil {
+			return
+		}
+		u = *p
 	} else {
 		var token string
 		var ok bool

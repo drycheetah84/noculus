@@ -117,3 +117,28 @@ func TestSiteSettingsAndAccounts(t *testing.T) {
 		bob.want(403, "GET", "/web/admin/"+p, nil)
 	}
 }
+
+// The phone app uses the pages' calls with its own session, but neither the
+// developer portal nor the administration.
+func TestSiteFromPhone(t *testing.T) {
+	w := newWorld(t)
+	r := w.want(200, w.call("POST", "/api/v1/auth/login", "", map[string]any{"email": "alice", "password": "correct horse battery"}))
+	phone := r.str("access_token")
+	for _, p := range []string{"/web/people", "/web/party", "/web/chats", "/web/photos", "/web/notifications", "/web/settings", "/web/library", "/web/headsets"} {
+		w.want(200, w.call("GET", p, phone, nil))
+		w.want(401, w.call("GET", p, "", nil))
+		w.want(401, w.call("GET", p, "nonsense", nil))
+	}
+	must(t, w.s.Store.SetUserAdmin(t.Context(), w.a.ID, true))
+	for _, p := range []string{"/web/dev/apps", "/web/admin/apps", "/web/admin/unknown"} {
+		w.want(401, w.call("GET", p, phone, nil))
+	}
+	w.want(401, w.call("POST", "/web/admin", phone, map[string]any{"token": "x"}))
+
+	// It approves a headset's code without a password.
+	code := w.want(200, w.call("POST", "/device/login", "", map[string]any{})).str("user_code")
+	w.want(401, w.call("POST", "/device", "nonsense", map[string]any{"user_code": code, "action": "approve"}))
+	if s := w.want(200, w.call("POST", "/device", phone, map[string]any{"user_code": code, "action": "approve"})); s.str("status") != "APPROVED" || s.str("username") != "alice" {
+		t.Fatal(s)
+	}
+}

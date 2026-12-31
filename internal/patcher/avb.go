@@ -5,10 +5,12 @@ import (
 	"crypto"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"math/big"
 	"os"
@@ -18,14 +20,22 @@ import (
 
 var be = binary.BigEndian
 
+// treeHashes are the kinds of hash trees that Quest updates use: SHA-1 on the
+// Quest 2. Its hashes take 32 bytes in the tree as well, filled up with zeros.
+var treeHashes = map[string]func() hash.Hash{"sha256": sha256.New, "sha1": sha1.New}
+
 // hashTree returns the root and the tree of the first size bytes, laid out
 // like avbtool does.
-func hashTree(f io.ReaderAt, size int64, salt []byte) (root, tree []byte, err error) {
-	leaf := func(b []byte) [32]byte {
-		h := sha256.New()
+func hashTree(f io.ReaderAt, size int64, kind string, salt []byte) (root, tree []byte, err error) {
+	digest := treeHashes[kind]
+	if digest == nil {
+		return nil, nil, errKind
+	}
+	leaf := func(b []byte) []byte {
+		h := digest()
 		h.Write(salt)
 		h.Write(b)
-		return [32]byte(h.Sum(nil))
+		return h.Sum(nil)
 	}
 	pad := func(n int64) int64 { return (n + block - 1) / block * block }
 	level := make([]byte, pad(size/block*32))
@@ -44,7 +54,7 @@ func hashTree(f io.ReaderAt, size int64, salt []byte) (root, tree []byte, err er
 				}
 				for k := int64(0); k < n; k++ {
 					s := leaf(b[k*block : (k+1)*block])
-					copy(level[(at+k)*32:], s[:])
+					copy(level[(at+k)*32:], s)
 				}
 			}
 		})
@@ -62,12 +72,12 @@ func hashTree(f io.ReaderAt, size int64, salt []byte) (root, tree []byte, err er
 		n := len(level) / block
 		if n == 1 {
 			s := leaf(level)
-			return s[:], tree, nil
+			return s, tree, nil
 		}
 		up := make([]byte, pad(int64(n)*32))
 		for i := 0; i < n; i++ {
 			s := leaf(level[i*block : (i+1)*block])
-			copy(up[i*32:], s[:])
+			copy(up[i*32:], s)
 		}
 		level = up
 	}
@@ -103,7 +113,10 @@ func parseVBMeta(b []byte) (v *vbmeta, err error) {
 	return v, nil
 }
 
+var errKind = errors.New("unknown kind of hash tree")
+
 type treeInfo struct {
+	kind                  string
 	size, at, length, end int64 // data, tree, and the end of the error correction data
 	salt, root            []byte
 	data                  []byte
@@ -120,10 +133,11 @@ func (v *vbmeta) tree(name string) (*treeInfo, error) {
 		if string(b[164:164+n]) != name {
 			continue
 		}
-		if string(bytes.TrimRight(b[56:88], "\x00")) != "sha256" || be.Uint32(b[28:]) != block || be.Uint32(b[32:]) != block {
-			return nil, errors.New("unknown kind of hash tree")
+		kind := string(bytes.TrimRight(b[56:88], "\x00"))
+		if treeHashes[kind] == nil || int(r) != treeHashes[kind]().Size() || be.Uint32(b[28:]) != block || be.Uint32(b[32:]) != block {
+			return nil, errKind
 		}
-		t := &treeInfo{size: int64(be.Uint64(b[4:])), at: int64(be.Uint64(b[12:])), length: int64(be.Uint64(b[20:])), data: b}
+		t := &treeInfo{kind: kind, size: int64(be.Uint64(b[4:])), at: int64(be.Uint64(b[12:])), length: int64(be.Uint64(b[20:])), data: b}
 		t.end = max(t.at+t.length, int64(be.Uint64(b[40:])+be.Uint64(b[48:])))
 		t.salt, t.root = b[164+n:164+n+s], b[164+n+s:164+n+s+r]
 		return t, nil
@@ -203,7 +217,7 @@ func reseal(f *os.File, name string, meta *vbmeta) error {
 	if err != nil {
 		return err
 	}
-	root, tree, err := hashTree(f, t.size, t.salt)
+	root, tree, err := hashTree(f, t.size, t.kind, t.salt)
 	if err != nil {
 		return err
 	}
@@ -259,7 +273,7 @@ func verify(f io.ReaderAt, name string, meta *vbmeta) error {
 	if err != nil {
 		return err
 	}
-	root, tree, err := hashTree(f, t.size, t.salt)
+	root, tree, err := hashTree(f, t.size, t.kind, t.salt)
 	if err != nil {
 		return err
 	}

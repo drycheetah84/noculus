@@ -273,7 +273,7 @@ func (s *Server) handleDevices(w http.ResponseWriter, r *http.Request) {
 	}
 	out := []map[string]any{}
 	for _, d := range ds {
-		out = append(out, map[string]any{"id": d.ID, "serial": d.Serial, "model": d.Model, "last_seen_at": d.LastSeenAt})
+		out = append(out, map[string]any{"id": d.ID, "serial": d.Serial, "model": store.ModelName(d.Model), "last_seen_at": d.LastSeenAt})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"devices": out})
 }

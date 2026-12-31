@@ -5,6 +5,9 @@ export interface User {
   display_name?: string;
 }
 
+/** The server that the sign-in page suggests. */
+export const DEFAULT_SERVER = 'noculus.fluxless.net';
+
 export class ServerError extends Error {
   constructor(
     public status: number,
@@ -34,6 +37,11 @@ export function serverAddress(typed: string): string {
 }
 
 export class Server {
+  /** Answers seen before, so that a page has something to show while it asks again. */
+  readonly seen = new Map<string, any>();
+  /** Called when the server doesn’t know the session any more. */
+  onExpired = () => {};
+
   constructor(
     readonly address: string,
     public token = '',
@@ -97,7 +105,39 @@ export class Server {
     return r.device_identity_cert_pkg;
   }
 
-  private async call(method: string, path: string, body?: object): Promise<any> {
+  get<T = any>(path: string): Promise<T> {
+    return this.call('GET', path);
+  }
+
+  /** A file from the phone, in pieces because Cloudflare refuses requests over 100 MB. */
+  async addPhoto(f: { uri: string; name: string; type: string }, progress: (part: number) => void): Promise<{ id: string }> {
+    const path = `/web/photos?name=${encodeURIComponent(f.name)}&type=${encodeURIComponent(f.type)}`;
+    // Only here, because the tests run without the parts of a phone.
+    const file = await (await import('./file')).openFile(f.uri);
+    try {
+      if (!file.size) throw new Error('This file is empty or can’t be read.');
+      const send = async (method: string, to: string, at: number) =>
+        upload(method, this.address + to, this.token, await file.read(at, PIECE), (n) => progress(Math.min(1, (at + n) / file.size)));
+      if (file.size <= PIECE) return (await send('POST', path, 0)) as { id: string };
+      const { id } = await this.call('POST', '/web/uploads', { size: file.size });
+      for (let at = 0; at < file.size; ) {
+        for (let left = 4; ; left--) {
+          try {
+            at = (await send('PUT', `/web/uploads/${id}?offset=${at}`, at)).offset;
+            break;
+          } catch (e) {
+            if (!left || (e instanceof ServerError && e.status > 0 && e.status < 500)) throw e;
+            await new Promise((ok) => setTimeout(ok, 2000));
+          }
+        }
+      }
+      return await this.call('POST', `${path}&upload=${id}`);
+    } finally {
+      file.close();
+    }
+  }
+
+  async call(method: string, path: string, body?: object): Promise<any> {
     const stop = new AbortController();
     const timer = setTimeout(() => stop.abort(), 20_000);
     let res: globalThis.Response;
@@ -126,7 +166,31 @@ export class Server {
     } catch {
       throw new ServerError(res.status, `${this.address} doesn’t answer like a Noculus server.`);
     }
+    if (res.status === 401 && this.token) this.onExpired();
     if (!res.ok || json.error) throw new ServerError(res.status, json.error?.message ?? `The server answered with ${res.status}.`);
     return json;
   }
+}
+
+const PIECE = 8 << 20;
+
+/** Sends one piece. fetch can’t report the progress. */
+function upload(method: string, url: string, token: string, body: Blob | Uint8Array, progress: (sent: number) => void): Promise<any> {
+  return new Promise((ok, no) => {
+    const x = new XMLHttpRequest();
+    x.open(method, url);
+    x.setRequestHeader('Authorization', `Bearer ${token}`);
+    x.setRequestHeader('Content-Type', 'application/octet-stream');
+    if (x.upload) x.upload.onprogress = (e) => progress(e.loaded);
+    x.onerror = () => no(new ServerError(0, 'The upload was interrupted. Try again.'));
+    x.onload = () => {
+      let j: any = {};
+      try {
+        j = JSON.parse(x.responseText);
+      } catch {}
+      if (x.status >= 200 && x.status < 300) ok(j);
+      else no(new ServerError(x.status, j.error?.message ?? `The server answered with ${x.status}.`));
+    };
+    x.send(body as any);
+  });
 }

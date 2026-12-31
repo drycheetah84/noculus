@@ -42,3 +42,24 @@ test('setup from sign-in to signed-in headset', { skip: !at && 'NOCULUS_TEST_SER
   const { server: again } = await Server.signIn(at!, name, 'correct horse battery');
   await assert.rejects(s.provision(again), (e) => e instanceof HeadsetError && e.code === 1400);
 });
+
+test('the pages of the app', { skip: !at && 'NOCULUS_TEST_SERVER is not set' }, async () => {
+  const join = async (name: string) => (await Server.register(at!, { email: `${name}@x.test`, username: name, password: 'correct horse battery' })).server;
+  const [a, b] = [`ann${Date.now()}`, `ben${Date.now()}`];
+  const [ann, ben] = [await join(a), await join(b)];
+  assert.deepEqual((await ann.get('/web/library')).apps, []);
+  await ann.call('POST', `/web/people/${b}/follow`, {});
+  await ben.call('POST', `/web/people/${a}/follow`, {});
+  assert.equal((await ann.get('/web/people')).friends[0].username, b);
+  const { id } = await ann.call('POST', '/web/chats', { people: [b] });
+  await ann.call('POST', `/web/chats/${id}`, { text: 'Hi' });
+  assert.equal((await ben.get('/web/notifications')).unread_chats, 1);
+  assert.equal((await ben.get(`/web/chats/${id}`)).messages[0].body, 'Hi');
+  await ben.call('PATCH', '/web/settings', { biography: 'Hello' });
+  assert.equal((await ben.get('/web/settings')).biography, 'Hello');
+  let expired = 0;
+  ben.onExpired = () => expired++;
+  await ben.signOut();
+  await assert.rejects(ben.get('/web/photos'), ServerError);
+  assert.equal(expired, 1);
+});

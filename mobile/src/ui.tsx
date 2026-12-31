@@ -5,6 +5,7 @@ import {
   KeyboardAvoidingView,
   Platform,
   Pressable,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -35,13 +36,24 @@ const PATHS = {
   check: 'M5 12.5l4.5 4.5L19 7.5',
   cross: 'M6 6l12 12M18 6L6 18',
   lock: 'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 017 0v3',
+  store: 'M4 9h16l-1 11H5zM8.5 9V7.5a3.5 3.5 0 017 0V9',
+  headset: 'M4 8h16a1.5 1.5 0 011.5 1.5v6A1.5 1.5 0 0120 17h-4l-2.5-2.5h-3L8 17H4a1.5 1.5 0 01-1.5-1.5v-6A1.5 1.5 0 014 8z',
+  chat: 'M21 16a2 2 0 01-2 2H8l-5 4V5a2 2 0 012-2h14a2 2 0 012 2z',
+  photo: 'M5 4h14a1.5 1.5 0 011.5 1.5v13A1.5 1.5 0 0119 20H5a1.5 1.5 0 01-1.5-1.5v-13A1.5 1.5 0 015 4zM4 17l5-5 4 4 2.5-2.5L20 18M15.5 8.5h.01',
+  user: 'M19 21v-2a4 4 0 00-4-4H9a4 4 0 00-4 4v2M8 7a4 4 0 108 0 4 4 0 10-8 0',
+  bell: 'M10.3 21a2 2 0 003.4 0M4 17h16c-1.5-2-2-4-2-9A6 6 0 006 8c0 5-.5 7-2 9z',
+  send: 'M12 19V5M5 12l7-7 7 7',
+  plus: 'M5 12h14M12 5v14',
+  play: 'M7 4v16l13-8z',
+  star: 'M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4l-5.9 3.1 1.2-6.5L2.5 9.4l6.6-.9z',
   eye: 'M3 8c4.5 6 13.5 6 18 0M6.5 12.2L4.5 15.5M12 13v4.2M17.5 12.2l2 3.3',
 };
 const WIFI = ['M12 19h.01', 'M8.5 15.5a5 5 0 017 0', 'M5.5 12.3a9.3 9.3 0 0113 0', 'M2.5 9a13.5 13.5 0 0119 0'];
 
-export function Icon({ name, size = 24, tint = color.ink }: { name: keyof typeof PATHS; size?: number; tint?: string }) {
+export type IconName = keyof typeof PATHS;
+export function Icon({ name, size = 24, tint = color.ink, fill = 'none' }: { name: IconName; size?: number; tint?: string; fill?: string }) {
   return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={tint} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill={fill} stroke={tint} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
       <Path d={PATHS[name]} />
     </Svg>
   );
@@ -64,7 +76,7 @@ export function T({ look = 'body', style, ...rest }: TextProps & { look?: Look }
   return <Text accessibilityRole={heading ? 'header' : undefined} style={[s.text, s[look], style]} {...rest} />;
 }
 
-export function Button(p: { label: string; onPress: () => void; quiet?: boolean; disabled?: boolean; busy?: boolean }) {
+export function Button(p: { label: string; onPress: () => void; quiet?: boolean; small?: boolean; disabled?: boolean; busy?: boolean }) {
   const off = p.disabled || p.busy;
   return (
     <Pressable
@@ -72,7 +84,7 @@ export function Button(p: { label: string; onPress: () => void; quiet?: boolean;
       accessibilityState={{ disabled: off, busy: p.busy }}
       disabled={off}
       onPress={p.onPress}
-      style={({ pressed }) => [s.button, p.quiet && s.quiet, pressed && { opacity: 0.7 }, off && s.off]}
+      style={({ pressed }) => [s.button, p.small && s.small, p.quiet && s.quiet, pressed && { opacity: 0.7 }, off && s.off]}
     >
       {p.busy && <ActivityIndicator size="small" color={color.soft} />}
       <Text style={[s.label, p.quiet && { color: color.blue }, off && { color: color.soft }]}>{p.label}</Text>
@@ -101,7 +113,7 @@ export function Field({ label, hint, ...input }: TextInputProps & { label: strin
         {...input}
         onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}
-        style={[s.input, focused && s.focused]}
+        style={[s.input, input.multiline && s.tall, focused && s.focused]}
       />
       {hint && <T look="soft">{hint}</T>}
     </View>
@@ -146,7 +158,17 @@ export function Row(p: { title: string; note?: string; left?: ReactNode; right?:
   );
 }
 
-export function Screen(p: { title: string; onBack?: () => void; right?: ReactNode; children: ReactNode; footer?: ReactNode }) {
+export function Screen(p: {
+  title: string;
+  /** Leaves out the large title, for pages that show it themselves. */
+  bare?: boolean;
+  onBack?: () => void;
+  right?: ReactNode;
+  children: ReactNode;
+  footer?: ReactNode;
+  onRefresh?: () => Promise<unknown>;
+}) {
+  const [pulling, setPulling] = useState(false);
   const edge = useSafeAreaInsets();
   return (
     <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={[s.screen, { paddingTop: edge.top }]}>
@@ -165,8 +187,23 @@ export function Screen(p: { title: string; onBack?: () => void; right?: ReactNod
         )}
         {p.right}
       </View>
-      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={[s.content, { paddingBottom: p.footer ? 24 : edge.bottom + 24 }]}>
-        <T look="title">{p.title}</T>
+      <ScrollView
+        keyboardShouldPersistTaps="handled"
+        refreshControl={
+          p.onRefresh && (
+            <RefreshControl
+              refreshing={pulling}
+              tintColor={color.bar}
+              colors={[color.bar]}
+              onRefresh={() => {
+                setPulling(true);
+                void p.onRefresh!().finally(() => setPulling(false));
+              }}
+            />
+          )
+        }
+        contentContainerStyle={[s.content, { paddingBottom: p.footer ? 24 : edge.bottom + 24 }]}>
+        {!p.bare && <T look="title">{p.title}</T>}
         {p.children}
       </ScrollView>
       {p.footer && <View style={[s.footer, { paddingBottom: edge.bottom + 16 }]}>{p.footer}</View>}
@@ -196,6 +233,7 @@ const s = StyleSheet.create({
     borderColor: 'transparent',
   },
   quiet: { backgroundColor: '#fff', borderColor: '#ced3d9' },
+  small: { minHeight: 40, paddingHorizontal: 16, paddingVertical: 8 },
   off: { backgroundColor: '#e4e6e9', borderColor: 'transparent' },
   label: { fontFamily: font.bold, fontSize: 16, lineHeight: 22, color: '#fff', textAlign: 'center' },
   link: { alignSelf: 'center', paddingVertical: 8 },
@@ -210,6 +248,7 @@ const s = StyleSheet.create({
     color: color.ink,
     backgroundColor: '#fff',
   },
+  tall: { height: undefined, minHeight: 104, paddingTop: 14, paddingBottom: 14, textAlignVertical: 'top' },
   focused: { borderColor: color.bar, ...(Platform.OS === 'web' ? { outlineColor: color.bar, outlineWidth: 1 } : {}) },
   busy: { flexDirection: 'row', gap: 12, alignItems: 'center' },
   row: {
@@ -224,6 +263,7 @@ const s = StyleSheet.create({
     borderBottomColor: color.line,
   },
   screen: { flex: 1, backgroundColor: '#fff' },
+  // The bar above the content
   bar: { height: 56, paddingHorizontal: 24, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   back: { width: 32, marginLeft: -6 },
   brand: { flexDirection: 'row', alignItems: 'center', gap: 6 },

@@ -6,7 +6,9 @@ import (
 	"compress/flate"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha1"
 	"crypto/sha256"
+	"hash"
 	"hash/adler32"
 	"io"
 	"testing"
@@ -108,15 +110,21 @@ func TestAPK(t *testing.T) {
 }
 
 func TestVBMeta(t *testing.T) {
+	t.Run("Quest 3", func(t *testing.T) { testVBMeta(t, "sha256", sha256.New()) })
+	t.Run("Quest 2", func(t *testing.T) { testVBMeta(t, "sha1", sha1.New()) })
+}
+
+func testVBMeta(t *testing.T, kind string, sum hash.Hash) {
 	image := make([]byte, 300*block)
 	_, _ = rand.Read(image)
 	salt := []byte("salt")
-	root, tree, err := hashTree(bytes.NewReader(image), int64(len(image)), salt)
+	root, tree, err := hashTree(bytes.NewReader(image), int64(len(image)), kind, salt)
 	if err != nil || len(tree) != 4*block {
 		t.Fatal(len(tree), err)
 	}
-	top := sha256.Sum256(append([]byte("salt"), tree[:block]...))
-	if !bytes.Equal(root, top[:]) {
+	sum.Write(salt)
+	sum.Write(tree[:block])
+	if !bytes.Equal(root, sum.Sum(nil)) {
 		t.Fatal("wrong root")
 	}
 	d := make([]byte, 164)
@@ -125,11 +133,11 @@ func TestVBMeta(t *testing.T) {
 	be.PutUint64(d[20:], uint64(len(tree)))
 	be.PutUint32(d[28:], block)
 	be.PutUint32(d[32:], block)
-	copy(d[56:], "sha256")
+	copy(d[56:], kind)
 	be.PutUint32(d[88:], 7)
 	be.PutUint32(d[92:], 4)
-	be.PutUint32(d[96:], 32)
-	d = append(append(append(d, "product"...), salt...), make([]byte, 32+1)...)
+	be.PutUint32(d[96:], uint32(len(root)))
+	d = append(append(append(d, "product"...), salt...), make([]byte, len(root)+1)...)
 	v := &vbmeta{head: append([]byte("AVB0"), make([]byte, 252)...), desc: []descriptor{{1, d}}}
 	if err := v.set("product", root); err != nil {
 		t.Fatal(err)

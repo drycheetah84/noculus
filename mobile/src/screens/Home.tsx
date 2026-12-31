@@ -1,31 +1,29 @@
-import { View } from 'react-native';
-import type { Session } from './SignIn';
-import { Button, Icon, Link, Row, Screen, T, color } from '../ui';
+import { Button, Icon, Row, Screen, T, color } from '../ui';
+import { Lines } from '../bits';
+import { useApp } from '../app';
 
 export interface Known {
   serial: string;
   name: string;
+  /** What the server calls it, if the server knows it. */
+  id?: string;
 }
 
-export function Home(p: { session: Session; headsets: Known[]; onOpen: (h: Known) => void; onAdd: () => void; onSignOut: () => void }) {
+export function Home(p: { headsets: Known[]; onOpen: (h: Known) => void; onAdd: () => void; onRefresh: () => Promise<unknown> }) {
+  const { open } = useApp();
   return (
-    <Screen
-      title="Your headsets"
-      right={<Link label="Sign out" onPress={p.onSignOut} />}
-      footer={<Button label="Set up a headset" onPress={p.onAdd} />}
-    >
-      <T look="soft">
-        Signed in as {p.session.user.username} on {p.session.address.replace(/^https?:\/\//, '')}
-      </T>
+    <Screen title="Your headsets" onRefresh={p.onRefresh}>
       {p.headsets.length ? (
-        <View style={{ borderTopWidth: 1, borderTopColor: color.line, marginHorizontal: -24, paddingHorizontal: 24 }}>
+        <Lines>
           {p.headsets.map((h) => (
-            <Row key={h.serial} title={h.name} note={h.serial} left={<Icon name="eye" size={28} tint={color.bar} />} onPress={() => p.onOpen(h)} />
+            <Row key={h.serial} title={h.name} note={h.serial} left={<Icon name="headset" size={32} tint={color.bar} />} onPress={() => (h.id ? open({ at: 'headset', id: h.id }) : p.onOpen(h))} />
           ))}
-        </View>
+        </Lines>
       ) : (
         <T>You haven’t set one up with this account yet. Turn the headset on and keep it next to your phone.</T>
       )}
+      <Button label="Set up a headset" onPress={p.onAdd} />
+      <Button label="Enter a headset code" quiet onPress={() => open({ at: 'code' })} />
     </Screen>
   );
 }

@@ -37,5 +37,5 @@ export function imagesPage() {
       h('div.row', h('button.btn.quiet', {type: 'button', onclick: act(async () => { await navigator.clipboard.writeText(command().flash); toast('Copied'); })}, 'Copy command'))),
     h('section.stack', h('h2', 'Go back'), h('p', 'This puts the stock system back, also if the headset doesn’t start any more. Run it in the same folder as before.'), back),
     h('section.stack', h('h2', 'Afterwards'), h('p', 'Never install a system update from Meta, never lock the bootloader, and don’t factory reset the headset.')),
-    h('section.stack', h('h2', 'Only make the images'), h('p', 'For flashing by hand with the commands in FLASH.txt. The images only fit this exact build:'), line, only));
+    h('section.stack', h('h2', 'Only make the images'), h('p', 'For flashing by hand with the commands in FLASH.txt. The images only fit this exact build:'), h('p.second', 'Quest 2 builds work here too, but nobody has started a Quest 2 with these images yet. Don’t flash them.'), line, only));
 }

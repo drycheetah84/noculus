@@ -63,3 +63,17 @@ flash that one from "stock" too.
 Stop if a command fails or a check says something else. Don't flash other
 partitions to get around it.
 `
+
+// holdText goes with images for models that nobody has tried yet.
+const holdText = `System images for a MODEL on build BUILD
+================================================
+
+DON'T FLASH THESE. No MODEL has ever started with images like these. They
+passed every check that works without a headset, and that isn't enough: the
+Quest 3 showed problems that only a real one could show.
+
+"noculus-patcher flash" refuses the MODEL for the same reason. This text gets
+replaced with instructions once somebody tried it on a headset they can lose.
+
+Never flash them on another model.
+`

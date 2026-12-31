@@ -542,3 +542,17 @@ func TestFallbackAndJanitor(t *testing.T) {
 		t.Fatal("file of the expired upload not queued for removal", n)
 	}
 }
+
+func TestHeadsetModel(t *testing.T) {
+	for ua, want := range map[string]string{
+		"Dalvik/2.1.0 (Linux; U; Android 14; Quest 2 Build/UP1A.231005.007.A1)": "hollywood",
+		"Dalvik/2.1.0 (Linux; U; Android 14; Quest 3 Build/UP1A.231005.007.A1)": "eureka",
+		"okhttp/4.10.0": "",
+	} {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.Header.Set("User-Agent", ua)
+		if got := headsetModel(r); got != want {
+			t.Errorf("%s: %q", ua, got)
+		}
+	}
+}

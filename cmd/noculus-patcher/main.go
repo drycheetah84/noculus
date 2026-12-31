@@ -1,7 +1,8 @@
-// Command noculus-patcher makes Quest 3 system images for a Noculus server.
+// Command noculus-patcher makes Quest system images for a Noculus server.
 // Give it a build number; it downloads the stock update, gets the server's
 // patches and writes checked images. "flash" puts them on the connected
-// headset after a lot of checks and questions, "restore" undoes it.
+// headset after a lot of checks and questions, "restore" undoes it. Those two
+// only know the Quest 3.
 package main
 
 import (
@@ -23,11 +24,19 @@ import (
 	"github.com/quest-private/meta-backend/internal/patcher"
 )
 
-const archive = "https://files.cocaine.trade/firmware/meta/Quest%203/"
+// archives has the stock updates of each model.
+var archives = []archive{
+	{"Quest 3", "https://files.cocaine.trade/firmware/meta/Quest%203/", "q3_"},
+	{"Quest 2", "https://files.cocaine.trade/firmware/meta/Quest%202/", "q2_"},
+}
+
+type archive struct{ model, folder, prefix string }
+
+func (a archive) build(number string) string { return a.folder + a.prefix + number + ".zip" }
 
 var (
 	buildRe = regexp.MustCompile(`^\d{15,20}$`)
-	entryRe = regexp.MustCompile(`href="q3_(\d{15,20})\.zip"`)
+	entryRe = regexp.MustCompile(`href="q[23]_(\d{15,20})\.zip"`)
 	client  = &http.Client{Timeout: 5 * time.Minute}
 )
 
@@ -74,7 +83,7 @@ func main() {
 
 // menu is for people who just open the program.
 func menu() string {
-	fmt.Print("Noculus system images for the Quest 3\n\n  1  Install them on the connected headset\n  2  Only make the images\n  3  Put the stock system back\n\nNumber: ")
+	fmt.Print("Noculus system images\n\n  1  Install them on the connected Quest 3\n  2  Only make the images (Quest 3 or Quest 2)\n  3  Put the stock system back\n\nNumber: ")
 	in := bufio.NewReader(os.Stdin)
 	a, _ := in.ReadString('\n')
 	switch strings.TrimSpace(a) {
@@ -92,22 +101,33 @@ func menu() string {
 
 func run(server, file, out, build string, list bool) error {
 	if list {
-		builds, err := builds()
-		fmt.Println(strings.Join(builds, "\n"))
-		return err
+		for _, a := range archives {
+			builds, err := a.builds()
+			if err != nil {
+				return err
+			}
+			fmt.Printf("%s\n%s\n\n", a.model, strings.Join(builds, "\n"))
+		}
+		return nil
 	}
-	where := file
 	if file == "" {
 		if !buildRe.MatchString(build) {
 			return fmt.Errorf("%q isn't a build number, it should look like 53145330037100520", build)
 		}
-		where = archive + "q3_" + build + ".zip"
 	}
 	p, err := fetchPatches(server)
 	if err != nil {
 		return err
 	}
-	return makeImages(p, where, build, out)
+	if file != "" {
+		return makeImages(p, file, build, out)
+	}
+	for _, a := range archives {
+		if err = makeImages(p, a.build(build), build, out); !errors.Is(err, patcher.ErrNoBuild) {
+			return err
+		}
+	}
+	return err
 }
 
 // makeImages works with any build if build is "".
@@ -138,6 +158,9 @@ func makeImages(p *patcher.Patches, where, build, out string) error {
 	}
 	full, _ := filepath.Abs(out)
 	fmt.Printf("\nThe images are in %s\n", full)
+	if o.Device != "eureka" {
+		fmt.Printf("\nDON'T FLASH THEM YET. No %s has ever started with images like these.\n", patcher.Models[o.Device])
+	}
 	return nil
 }
 
@@ -170,8 +193,8 @@ func getUpTo(address string, most int64) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(r.Body, most))
 }
 
-func builds() ([]string, error) {
-	b, err := get(archive)
+func (a archive) builds() ([]string, error) {
+	b, err := get(a.folder)
 	if err != nil {
 		return nil, err
 	}

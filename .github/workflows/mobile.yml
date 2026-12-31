@@ -76,8 +76,20 @@ jobs:
           key: ${{ steps.apk.outputs.cache-primary-key }}
       - name: Start an emulator
         run: bash mobile/test/start-emulator.sh
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod }
       - name: Try the app in it
-        run: bash mobile/test/emulator.sh noculus.apk
+        env:
+          META_ADMIN_TOKEN: only-for-this-test-run-000000000000
+          META_LISTEN_ADDR: 127.0.0.1:8080
+          META_PUBLIC_BASE_URL: http://10.0.2.2:8080
+          META_DATA_DIR: /tmp/noculus/data
+          META_PKI_DIR: /tmp/noculus/pki
+        run: |
+          go build -o /tmp/meta-server ./cmd/meta-server
+          /tmp/meta-server > /tmp/server.log 2>&1 &
+          curl -s --retry 30 --retry-delay 1 --retry-all-errors --fail http://127.0.0.1:8080/readyz
+          bash mobile/test/emulator.sh noculus.apk || { tail -30 /tmp/server.log; exit 1; }
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: android-screens, path: screens, if-no-files-found: ignore }

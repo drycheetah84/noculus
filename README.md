@@ -69,7 +69,7 @@ The page and its files are in `internal/httpapi/site/` and are built into the bi
 
 ## Phone app
 
-`mobile/` is an Android and iOS app that sets a headset up over Bluetooth in place of Meta's: Wi-Fi, device certificate and account. It hasn't been tried on a real headset yet, and the last two need a system built for your server. See [docs/PHONE_APP.md](docs/PHONE_APP.md).
+`mobile/` is the Android and iOS app. It has the store with installs on the headset, your headsets, messages, photos with uploads, people, parties and settings, and it sets a headset up over Bluetooth in place of Meta's app: Wi-Fi, device certificate and account. Setup worked on a real Quest 3 and needs a system built for your server. See [docs/PHONE_APP.md](docs/PHONE_APP.md).
 
 ## Admin examples
 

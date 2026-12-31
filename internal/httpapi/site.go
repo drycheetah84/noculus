@@ -146,6 +146,40 @@ func (s *Server) setWebCookie(w http.ResponseWriter, r *http.Request, token stri
 	http.SetCookie(w, &http.Cookie{Name: webCookie, Value: token, Path: "/", MaxAge: age, HttpOnly: true, Secure: s.secureSite(r), SameSite: http.SameSiteLaxMode})
 }
 
+// phoneToken is the session of the phone app. It comes in a header that
+// browsers never add by themselves.
+func phoneToken(r *http.Request) string { return extractBearerToken(r.Header.Get("Authorization")) }
+
+// person is who asks, from the website or the phone app, or nil. The developer
+// portal and administration use webUser, which knows the website only.
+func (s *Server) person(r *http.Request) *store.User {
+	t := phoneToken(r)
+	if t == "" {
+		return s.webUser(r)
+	}
+	p, err := s.Auth.Resolve(r.Context(), t)
+	if err != nil || p.Kind != "user" {
+		return nil
+	}
+	return p.User
+}
+
+// personAuth refuses requests without a person.
+func (s *Server) personAuth(w http.ResponseWriter, r *http.Request) *store.User {
+	u := s.person(r)
+	if u == nil {
+		writeAPIError(w, http.StatusUnauthorized, "Sign in first.", "Unauthorized", 401)
+	}
+	return u
+}
+
+func personToken(r *http.Request) string {
+	if t := phoneToken(r); t != "" {
+		return t
+	}
+	return webToken(r)
+}
+
 // webUser is the person signed in to the website, or nil.
 func (s *Server) webUser(r *http.Request) *store.User {
 	t := webToken(r)
@@ -174,7 +208,7 @@ func (s *Server) webMe(w http.ResponseWriter, r *http.Request) {
 		reg = "open"
 	}
 	out := map[string]any{"registration": reg, "user": nil}
-	if u := s.webUser(r); u != nil {
+	if u := s.person(r); u != nil {
 		out["user"] = publicUser(*u)
 	}
 	writeJSON(w, http.StatusOK, out)
@@ -293,7 +327,7 @@ func (s *Server) webApps(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	own, err := s.owned(r, s.webUser(r))
+	own, err := s.owned(r, s.person(r))
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -314,7 +348,7 @@ func (s *Server) webApps(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) webApp(w http.ResponseWriter, r *http.Request) {
-	ctx, u := r.Context(), s.webUser(r)
+	ctx, u := r.Context(), s.person(r)
 	a, err := s.Store.AppByID(ctx, r.PathValue("id"))
 	own := false
 	if err == nil && u != nil {
@@ -464,7 +498,7 @@ func (s *Server) userName(ctx context.Context, id string) string {
 // webClaim adds a free app to the library, with the rules of the headset's
 // Store (graphapi acquire).
 func (s *Server) webClaim(w http.ResponseWriter, r *http.Request) {
-	u := s.webAuth(w, r)
+	u := s.personAuth(w, r)
 	if u == nil {
 		return
 	}
@@ -493,7 +527,7 @@ func (s *Server) webClaim(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) webLibrary(w http.ResponseWriter, r *http.Request) {
-	u := s.webAuth(w, r)
+	u := s.personAuth(w, r)
 	if u == nil {
 		return
 	}
@@ -518,7 +552,7 @@ func (s *Server) webLibrary(w http.ResponseWriter, r *http.Request) {
 
 // webHeadsets lists the user's headsets and what was sent to them lately.
 func (s *Server) webHeadsets(w http.ResponseWriter, r *http.Request) {
-	u := s.webAuth(w, r)
+	u := s.personAuth(w, r)
 	if u == nil {
 		return
 	}
@@ -547,7 +581,7 @@ func (s *Server) webHeadsets(w http.ResponseWriter, r *http.Request) {
 		if len(tail) > 4 {
 			tail = tail[len(tail)-4:]
 		}
-		out = append(out, map[string]any{"id": d.ID, "model": d.Model, "serial_end": tail, "last_seen": d.LastSeenAt, "operations": ops})
+		out = append(out, map[string]any{"id": d.ID, "model": store.ModelName(d.Model), "serial_end": tail, "last_seen": d.LastSeenAt, "operations": ops})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"headsets": out})
 }

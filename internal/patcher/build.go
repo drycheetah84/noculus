@@ -21,15 +21,27 @@ import (
 // Partitions with apps that talk to the server.
 var Partitions = []string{"product", "system_ext"}
 
+// Models that images can be made for, by the code name in the update.
+var Models = map[string]string{"eureka": "Quest 3", "hollywood": "Quest 2"}
+
 var errOld = errors.New("builds this old are laid out differently and don't work with this tool")
+
+// flashFor is the text that goes with the images.
+func flashFor(o *OTA) string {
+	text := flashText
+	if o.Device != "eureka" {
+		text = holdText
+	}
+	return strings.NewReplacer("BUILD", o.Build, "MODEL", Models[o.Device]).Replace(text)
+}
 
 // Build fills dir with stock and modified images and FLASH.txt.
 func Build(o *OTA, p *Patches, dir string, say func(string), progress func(done, total int64)) error {
 	if err := p.Check(); err != nil {
 		return err
 	}
-	if o.Device != "eureka" {
-		return fmt.Errorf("this update is for %q; only the Quest 3 (eureka) works so far", o.Device)
+	if Models[o.Device] == "" {
+		return fmt.Errorf("this update is for %q; only the Quest 3 (eureka) and Quest 2 (hollywood) work so far", o.Device)
 	}
 	stock, mod := filepath.Join(dir, "stock"), filepath.Join(dir, "modified")
 	_ = os.Remove(filepath.Join(dir, "images.json")) // written again at the end
@@ -135,7 +147,7 @@ func Build(o *OTA, p *Patches, dir string, say func(string), progress func(done,
 	if err := os.WriteFile(filepath.Join(dir, "changes.txt"), []byte(report.String()), 0o644); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(dir, "FLASH.txt"), []byte(strings.ReplaceAll(flashText, "BUILD", o.Build)), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "FLASH.txt"), []byte(flashFor(o)), 0o644); err != nil {
 		return err
 	}
 	return describe(dir, o.Build, p)

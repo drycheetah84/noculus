@@ -354,6 +354,19 @@ func (s *Store) DeviceByEntID(ctx context.Context, entID string) (Device, error)
 	return scanDevice(s.Pool.QueryRow(ctx, `SELECT `+deviceCols+` FROM devices WHERE device_ent_id=?1`, entID))
 }
 
+// ModelName is what people call a headset; the server keeps its code name.
+func ModelName(model string) string {
+	if n := map[string]string{"eureka": "Quest 3", "hollywood": "Quest 2"}[model]; n != "" {
+		return n
+	}
+	return model
+}
+
+func (s *Store) SetDeviceModel(ctx context.Context, id, model string) error {
+	_, err := s.Pool.Exec(ctx, `UPDATE devices SET model=?2 WHERE id=?1`, id, model)
+	return err
+}
+
 func (s *Store) TouchDevice(ctx context.Context, id string) error {
 	_, err := s.Pool.Exec(ctx, `UPDATE devices SET last_seen_at=now() WHERE id=?1`, id)
 	return err

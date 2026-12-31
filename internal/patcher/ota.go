@@ -16,7 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/ulikunitz/xz"
+	"github.com/therootcompany/xz"
 )
 
 // webFile reads parts of a file from a web server.
@@ -34,7 +34,7 @@ func openWeb(url string) (*webFile, error) {
 	}
 	r.Body.Close()
 	if r.StatusCode == http.StatusNotFound {
-		return nil, errNoBuild
+		return nil, ErrNoBuild
 	}
 	if r.StatusCode != http.StatusOK || r.ContentLength <= 0 {
 		return nil, fmt.Errorf("the firmware archive answered %s", r.Status)
@@ -43,7 +43,7 @@ func openWeb(url string) (*webFile, error) {
 	return w, nil
 }
 
-var errNoBuild = errors.New("the firmware archive doesn't have this build")
+var ErrNoBuild = errors.New("the firmware archive doesn't have this build")
 
 func (w *webFile) ReadAt(p []byte, off int64) (int, error) {
 	if off >= w.size {
@@ -346,7 +346,7 @@ func (o *OTA) apply(f *os.File, op fields) error {
 	case 1:
 		r = bzip2.NewReader(r)
 	case 8:
-		if r, err = xz.NewReader(r); err != nil {
+		if r, err = xz.NewReader(r, 0); err != nil {
 			return err
 		}
 	}

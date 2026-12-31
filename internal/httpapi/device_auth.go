@@ -43,10 +43,29 @@ func randomToken(n int) string {
 	return hex.EncodeToString(b)
 }
 
+// headsetModel is the code name of the headset that sends a request, or "" if
+// its app doesn't say.
+func headsetModel(r *http.Request) string {
+	switch ua := r.UserAgent(); {
+	case strings.Contains(ua, "Quest 2") || strings.Contains(ua, "hollywood"):
+		return "hollywood"
+	case strings.Contains(ua, "Quest 3 ") || strings.Contains(ua, "eureka"):
+		return "eureka"
+	}
+	return ""
+}
+
 func (s *Server) issueChallenge(r *http.Request, fingerprint, serial string) (string, error) {
+	model := headsetModel(r)
+	if devs, err := s.Store.ListDevicesBySerial(r.Context(), serial, 1); model == "" && err == nil && len(devs) > 0 {
+		model = devs[0].Model
+	}
+	if model == "" {
+		model = "eureka"
+	}
 	challengeBody := map[string]any{
 		"device_id":   serial,
-		"device_type": "eureka",
+		"device_type": model,
 		"nonce":       randomToken(16),
 		"use_domain":  true,
 	}
@@ -202,11 +221,16 @@ func (s *Server) handleDeviceRegister(w http.ResponseWriter, r *http.Request) {
 func (s *Server) findOrCreateDeviceForCert(r *http.Request, serial, fp string) (store.Device, error) {
 	// Reuse an existing device if a certificate for the same serial was previously registered.
 	devs, err := s.Store.ListDevicesBySerial(r.Context(), serial, 1)
+	model := headsetModel(r)
 	if err == nil && len(devs) > 0 {
-		return devs[0], nil
+		if model != "" && model != devs[0].Model { // a phone registered it without knowing
+			devs[0].Model = model
+			err = s.Store.SetDeviceModel(r.Context(), devs[0].ID, model)
+		}
+		return devs[0], err
 	}
 	meta, _ := json.Marshal(map[string]any{"first_cert_fingerprint": fp})
-	return s.Store.CreateDevice(r.Context(), "eureka", serial, "", meta)
+	return s.Store.CreateDevice(r.Context(), model, serial, "", meta)
 }
 
 func (s *Server) handleDeviceLogin(w http.ResponseWriter, r *http.Request) {

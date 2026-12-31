@@ -40,7 +40,7 @@ func flash(server, out string) error {
 		return err
 	}
 	if m, err := patcher.ReadMade(dir); err != nil || m.Build != h.Build || m.Patches != p.ID() || flasher.CheckImages(dir, m.Sums) != nil {
-		if err := makeImages(p, archive+"q3_"+h.Build+".zip", h.Build, dir); err != nil {
+		if err := makeImages(p, archives[0].build(h.Build), h.Build, dir); err != nil {
 			return err
 		}
 	}

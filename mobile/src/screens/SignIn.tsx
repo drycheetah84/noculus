@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { View } from 'react-native';
 import { explain } from '../explain';
-import { Server, serverAddress, type User } from '../server';
+import { DEFAULT_SERVER, Server, serverAddress, type User } from '../server';
 import { Button, Field, Link, Problem, Screen, T } from '../ui';
 
 export interface Session {
@@ -13,7 +13,7 @@ export interface Session {
 
 export function SignIn({ address, onDone }: { address: string; onDone: (s: Session) => void }) {
   const [fresh, setFresh] = useState(false);
-  const [f, setF] = useState({ server: address, login: '', email: '', password: '' });
+  const [f, setF] = useState({ server: address || DEFAULT_SERVER, login: '', email: '', password: '' });
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState('');
   const set = (k: keyof typeof f) => (v: string) => setF((o) => ({ ...o, [k]: v }));

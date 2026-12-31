@@ -40,6 +40,15 @@ Known limits:
 - Tried with builds 53145330037100520, 53145330044500520 and 52641960034500520. 2024 builds such as 50105190000000510 are refused.
 - Newer versions of system apps in `/data` win over the ones in the image; `FLASH.txt` says how to remove them.
 
+## Quest 2
+
+The tool also makes images for the Quest 2 (`hollywood`), but **nobody has started one with them yet, so don't flash them**. `flash` and `restore` refuse the Quest 2, and FLASH.txt says the same.
+
+- `noculus-patcher 52371960023100150` makes them for the only build that Quest3Unlocker can unlock on a Quest 2. 33 apps change; dexdump and e2fsck find nothing wrong.
+- The Quest 2 uses SHA-1 for its hash trees and an ARM filter in the update's compression.
+- `TransportManager` and the JavaScript of `Integrity` still know Meta's addresses, because the changed files don't fit.
+- Before `flash` can support it: check partition sizes and the state after the unlock on a real Quest 2, and try images and `restore` on one that its owner can afford to lose.
+
 ## The first test image
 
 `tools/ota/build_image.py` turns the stock full OTA into a modified set of partitions. At the moment it makes only the first test: `product` with one extra line in `/product/etc/build.prop`. **It has been checked offline but not yet flashed to a headset.**
