@@ -60,6 +60,10 @@ jobs:
             for _ in $(seq 24); do [ "$(status https://$h.fluxless.net/readyz)" = 200 ] && break; sleep 5; done
             check $h 200 "$(status https://$h.fluxless.net/readyz)"
           done
+          # Only a note: headsets without -presence don't need it.
+          gate=https://gateway.fluxless.net/readyz
+          for _ in $(seq 6); do [ "$(status $gate)" = 200 ] && break; sleep 5; done
+          echo "gateway: $(status $gate) $(curl -sS --max-time 10 -o /dev/null $gate 2>&1 | cut -c1-150)"
           check 'metrics' 404 "$(status $site/metrics)"
           check 'admin without a token' 401 "$(status $site/admin/v1/users)"
           check 'account without a name' 400 "$(status -H 'Content-Type: application/json' -d '{}' $site/api/v1/auth/register)"

@@ -142,3 +142,6 @@ echo 'User services that failed:'
 systemctl --user list-units --failed --plain --no-legend
 echo 'Running:'
 systemctl --user list-units --type=service --state=running --plain --no-legend | awk '{print $1}' | xargs
+echo "Lowest port for everybody: $(cat /proc/sys/net/ipv4/ip_unprivileged_port_start)"
+if ss -ltn | grep -q ':443 '; then echo 'Port 443: in use'; else echo 'Port 443: nobody listens'; fi
+if curl -s -k --max-time 5 -o /dev/null --resolve gateway.fluxless.net:443:127.0.0.1 https://gateway.fluxless.net/readyz; then echo 'Gateway: answers here'; else echo 'Gateway: no answer here'; fi
