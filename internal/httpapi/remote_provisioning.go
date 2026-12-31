@@ -254,10 +254,12 @@ func (s *Server) handleRemoteProvisioningRegister(w http.ResponseWriter, r *http
 	headerAlg, _ := jwt.Header["alg"].(string)
 	hasDI3 := jwt.ClaimString("bcc_chain") != "" && jwt.ClaimString("cbor_receipt") != "" && jwt.ClaimString("cbor_receipt_sig") != ""
 	if strings.EqualFold(headerAlg, "none") || len(jwt.Signature) == 0 {
-		// Unattested (no DRK) package: allowed only when DI3 evidence is present.
+		// A headset with an unlocked bootloader hides its factory key and sends
+		// no DI3 evidence (DeviceCert.createRegistrationPackage), and only
+		// unlocked headsets can run a system for this server. The owner's
+		// session, the challenge and the identity key's signature must do.
 		if !hasDI3 {
-			writeAPIError(w, http.StatusBadRequest, "registration_pkg is unsigned and has no DI3 evidence", "OAuthException", 400)
-			return
+			s.Log.Info("remote provisioning register: headset without factory evidence", "serial", serial)
 		}
 	} else {
 		if strings.TrimSpace(req.DrkCert) != "" {
@@ -333,7 +335,7 @@ func (s *Server) handleRemoteProvisioningRegister(w http.ResponseWriter, r *http
 		writeAPIError(w, http.StatusInternalServerError, "could not store the device certificate", "ServerError", 500)
 		return
 	}
-	detail, _ := json.Marshal(map[string]any{"fingerprint": fp, "serial": serial, "user": who, "drk_cert": req.DrkCert != "", "di3_evidence": hasDI3})
+	detail, _ := json.Marshal(map[string]any{"fingerprint": fp, "serial": serial, "user": who, "drk_cert": req.DrkCert != "", "signed": len(jwt.Signature) > 0, "di3_evidence": hasDI3})
 	s.Store.Audit(r.Context(), "device_auth", "device.remote_provision", dev.ID, detail)
 
 	writeJSON(w, http.StatusOK, map[string]any{"device_identity_cert_pkg": certPkg})

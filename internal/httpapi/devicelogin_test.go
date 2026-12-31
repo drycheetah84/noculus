@@ -325,7 +325,7 @@ func TestProvisioningAndHeadsetLogin(t *testing.T) {
 			"access_token": token,
 			"registration_pkg": unsigned(map[string]any{
 				"serial": serial, "product": "eureka", "challenge": challenge, "challenge_sig": base64.RawURLEncoding.EncodeToString(sign(challenge)),
-				"device_identity_pubkey": pub, "pairing_identity_pubkey": pub, "bcc_chain": "x", "cbor_receipt": "x", "cbor_receipt_sig": "x",
+				"device_identity_pubkey": pub, "pairing_identity_pubkey": pub, // no DRK or DI3 evidence, like an unlocked headset
 			}),
 		})
 	}
