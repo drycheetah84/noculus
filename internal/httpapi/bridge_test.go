@@ -36,6 +36,16 @@ func TestBridge(t *testing.T) {
 	w.want(200, w.call("DELETE", "/bridge", host, nil))
 	w.want(404, w.call("POST", "/bridge/run", code, job))
 
+	// After a restart the same secrets work again, but not twice.
+	same := map[string]any{"host": host, "code": code}
+	if r := w.want(201, w.call("POST", "/bridge", "", same)); r.str("code") != code {
+		t.Fatal(r)
+	}
+	w.want(202, w.call("POST", "/bridge/run", code, job))
+	w.want(400, w.call("POST", "/bridge", "", same))
+	w.want(400, w.call("POST", "/bridge", "", map[string]any{"host": "short", "code": "short"}))
+	w.want(200, w.call("DELETE", "/bridge", host, nil))
+
 	// One that went quiet or got old is closed.
 	made = w.want(201, w.call("POST", "/bridge", "", map[string]any{}))
 	w.s.bridges.mu.Lock()

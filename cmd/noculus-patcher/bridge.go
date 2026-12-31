@@ -184,6 +184,8 @@ type bridgeResult struct {
 
 type bridgeClient struct {
 	server, host string
+	code         string
+	until        time.Time
 	a            *asker
 	run          func(shell string) ([]byte, error) // in the headset
 }
@@ -269,14 +271,24 @@ func (b *bridgeClient) do(j bridgeJob) bridgeResult {
 
 func (b *bridgeClient) loop(ctx context.Context) error {
 	var last bridgeResult
-	for fails := 0; ctx.Err() == nil; {
+	for fails := 0; ctx.Err() == nil && time.Now().Before(b.until); {
 		var j bridgeJob
 		if err := b.call(ctx, "POST", "/bridge/next", last, &j); err != nil {
 			var said bridgeError
-			if errors.As(err, &said) && said.status < 500 {
-				return errors.New("the bridge was closed. Start it again for a new code")
+			if errors.As(err, &said) && said.status == http.StatusNotFound && time.Now().Before(b.until) {
+				// The server started again and forgot about us.
+				again := *b
+				again.host = ""
+				if again.call(ctx, "POST", "/bridge", map[string]string{"host": b.host, "code": b.code}, &struct{}{}) == nil {
+					fmt.Fprintf(b.a.out, "%s  connected again, same code\n", time.Now().Format("15:04:05"))
+					last = bridgeResult{}
+					continue
+				}
 			}
-			if fails++; fails > 5 && ctx.Err() == nil {
+			if ctx.Err() == nil && !time.Now().Before(b.until) {
+				return errors.New("the time is up. Start it again for a new code")
+			}
+			if fails++; fails > 60 && ctx.Err() == nil {
 				return fmt.Errorf("the connection was lost: %w", err)
 			}
 			select {
@@ -326,7 +338,7 @@ func runBridge(server string) error {
 	if err := b.call(context.Background(), "POST", "/bridge", struct{}{}, &made); err != nil {
 		return err
 	}
-	b.host = made.Host
+	b.host, b.code, b.until = made.Host, made.Code, time.Now().Add(time.Duration(made.Minutes)*time.Minute)
 	fmt.Printf(`
 Connected: %s, serial number ending in %s
 

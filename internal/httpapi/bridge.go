@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base32"
 	"net/http"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -49,6 +50,8 @@ type bridges struct {
 	mu  sync.Mutex
 	all []*bridge
 }
+
+var bridgeSecretRE = regexp.MustCompile(`^[a-z2-7]{32}$`)
 
 func bridgeSecret() string {
 	b := make([]byte, 20)
@@ -99,7 +102,21 @@ func (s *Server) bridgeOpen(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.codes.Fail(key)
+	// After a restart of the server a computer opens its bridge again, with the
+	// secrets it had.
+	var again struct{ Host, Code string }
+	if err := decodeJSONBody(r, &again, 1<<10); err != nil {
+		writeAPIError(w, http.StatusBadRequest, err.Error(), "BadRequest", 400)
+		return
+	}
 	host, code := bridgeSecret(), bridgeSecret()
+	if again.Host != "" || again.Code != "" {
+		if !bridgeSecretRE.MatchString(again.Host) || !bridgeSecretRE.MatchString(again.Code) || again.Host == again.Code || s.bridges.find(again.Host, true) != nil || s.bridges.find(again.Code, false) != nil {
+			writeAPIError(w, http.StatusBadRequest, "This bridge can't be opened again.", "BadRequest", 400)
+			return
+		}
+		host, code = again.Host, again.Code
+	}
 	b := &bridge{host: sha256.Sum256([]byte(host)), code: sha256.Sum256([]byte(code)), born: time.Now(), seen: time.Now(), jobs: make(chan bridgeJob, 4), open: map[string]chan bridgeResult{}}
 	s.bridges.mu.Lock()
 	s.bridges.sweep()
