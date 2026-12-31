@@ -1,6 +1,6 @@
 # Noculus
 
-A private backend for the Quest 3 (repository and module name: `meta-backend`).
+A private backend for the Quest 3 and, later, the Quest 2 (the Go module is still called `meta-backend`).
 
 A production-oriented Go reimplementation of the **server-side HTTP/GraphQL APIs** that Meta's stock HorizonOS system apps expect for an unlocked Quest 3 (`eureka`) running a private backend network.
 
