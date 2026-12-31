@@ -150,6 +150,8 @@ func logged(kind string, reply any) rootFunc {
 var noPrompt = constant(Obj{"prompts": []Obj{}, "flow_action": nil})
 
 var serviceRoots = map[string]rootFunc{
+	"shell_notifications": authed(shellNotifications),
+	"shell_push_token":    constant(success), // there is no push service; the shell polls
 	// ----- consent: this server asks for none -----
 	"fetch_prompts_untyped":               noPrompt,
 	"consent_flow_status":                 constant(Obj{"consent_decisions": []Obj{}, "initial_prompt": nil, "modality": nil}),
@@ -170,7 +172,7 @@ var serviceRoots = map[string]rootFunc{
 			at, _ := strconv.ParseInt(scalar(m["time"]), 10, 64)
 			out = append(out, Obj{"consent_type": k, "state": scalar(m["state"]), "decision_time": at})
 		}
-		return Obj{"updated_rl_xdevice_decisions": out, "consent_ui_from_type": []Obj{}, "is_federated_analytics_disabled": true, "is_in_hand_body_tracking_jurisdiction": false}
+		return Obj{"check_blocking_consent_flows": Obj{"flows": []string{}}, "updated_rl_xdevice_decisions": out, "consent_ui_from_type": []Obj{}, "is_federated_analytics_disabled": true, "is_in_hand_body_tracking_jurisdiction": false}
 	}),
 	"set_rl_xdevice_consent": authed(func(x *exec, u *store.User) any {
 		kind, state := x.str("consent_type", "type"), x.str("state", "consent_state", "decision")

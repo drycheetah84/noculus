@@ -37,6 +37,12 @@ func (s *Server) siteRoutes(mux *http.ServeMux) {
 		"/developer", "/developer/{id}", "/developer/{id}/{part}", "/manage", "/manage/{part}"} {
 		mux.HandleFunc("GET "+p, s.handleSitePage)
 	}
+	for _, p := range []string{"/favicon.ico", "/apple-touch-icon.png", "/apple-touch-icon-precomposed.png"} { // asked for without looking at the page
+		mux.HandleFunc("GET "+p, func(w http.ResponseWriter, r *http.Request) {
+			r.SetPathValue("file", "icon.png")
+			s.handleSiteFile(w, r)
+		})
+	}
 	mux.HandleFunc("GET /site/{file}", s.handleSiteFile)
 	mux.HandleFunc("GET /site/{version}/{file}", s.handleSiteFile)
 	mux.HandleFunc("GET /patches.json", s.handlePatches)
@@ -107,7 +113,7 @@ func (s *Server) handleSiteFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := r.PathValue("file")
-	typ := map[string]string{".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".woff2": "font/woff2", ".svg": "image/svg+xml", ".txt": "text/plain; charset=utf-8"}[path.Ext(name)]
+	typ := map[string]string{".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".woff2": "font/woff2", ".svg": "image/svg+xml", ".png": "image/png", ".txt": "text/plain; charset=utf-8"}[path.Ext(name)]
 	b, err := siteFiles.ReadFile("site/" + name)
 	if err != nil || typ == "" {
 		writeAPIError(w, http.StatusNotFound, "not found", "NotFound", 404)

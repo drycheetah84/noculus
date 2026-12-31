@@ -169,7 +169,7 @@ func (s *Service) Relate(ctx context.Context, u store.User, name, action string)
 		drop(u.ID, t.ID, store.EdgeFollow)
 		drop(u.ID, t.ID, store.EdgeFollowRequest)
 	case "accept":
-		x.fail(st.PromoteEdge(ctx, t.ID, u.ID, store.EdgeFollowRequest, store.EdgeFollow))
+		x.acceptFollow(&u, t)
 	case "decline":
 		drop(t.ID, u.ID, store.EdgeFollowRequest)
 	case "remove":
@@ -238,7 +238,7 @@ func (s *Service) InviteToParty(ctx context.Context, u store.User, name string) 
 	if err != nil {
 		return err
 	}
-	return s.Store.InviteToParty(ctx, p.ID, t.ID, u.ID)
+	return s.inviteToParty(ctx, p.ID, t, u.ID)
 }
 
 // OpenParty lets everybody join the party that the user leads, or only those
@@ -353,7 +353,7 @@ func (s *Service) Say(ctx context.Context, u store.User, id, text string) (int64
 	if x.closed(g) || x.err != nil {
 		return 0, errors.Join(ErrRefused, x.err)
 	}
-	return s.Store.AddMessage(ctx, id, u.ID, clip(text, 5000), "")
+	return s.send(ctx, g, u.ID, clip(text, 5000), "")
 }
 
 // StartChat opens the 1:1 chat with one person, or a new group with several.

@@ -486,7 +486,7 @@ var storeRoots = map[string]rootFunc{
 			return nil
 		}
 		for _, t := range x.invitees(u, "invited_user_id") {
-			x.fail(x.s.Store.InviteToParty(x.ctx, p.ID, t.ID, u.ID))
+			x.fail(x.s.inviteToParty(x.ctx, p.ID, t, u.ID))
 		}
 		return x.partyReply(p)
 	}),

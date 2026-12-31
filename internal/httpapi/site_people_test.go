@@ -142,3 +142,24 @@ func TestSiteFromPhone(t *testing.T) {
 		t.Fatal(s)
 	}
 }
+
+func TestSmallAnswers(t *testing.T) {
+	w := newWorld(t)
+	w.want(200, w.call("GET", "/react_native_update?update=x", "", nil))
+	if r := w.want(200, w.call("GET", "/vesta_get_user_info_with_ocid_based_auth?access_token="+w.ta, "", nil)); r.j["is_registered"] != false {
+		t.Fatal(r)
+	}
+	for _, p := range []string{"/apple-touch-icon.png", "/apple-touch-icon-precomposed.png", "/favicon.ico"} {
+		w.want(200, w.call("GET", p, "", nil))
+	}
+	must(t, w.s.Store.SetUserAdmin(t.Context(), w.a.ID, true))
+	al := w.signedIn("alice")
+	for range 2 { // recorded again after it was cleared
+		w.want(404, w.call("GET", "/nobody_knows_this", "", nil))
+		if l := al.want(200, "GET", "/web/admin/unknown", nil)["operations"]; names(l, "operation_name") != "GET /nobody_knows_this" {
+			t.Fatal(l)
+		}
+		al.want(200, "DELETE", "/web/admin/unknown", nil)
+	}
+	w.signedIn("bobby").want(403, "DELETE", "/web/admin/unknown", nil)
+}

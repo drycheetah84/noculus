@@ -67,5 +67,5 @@ async function unknown() {
   const l = (await api('GET', '/web/admin/unknown')).operations || [], by = new Map();
   for (const o of l) { const k = o.operation_name || o.doc_id; by.set(k, {name: k, n: (by.get(k)?.n || 0) + 1, at: by.get(k)?.at || o.occurred_at, app: o.app_hint}); }
   if (!by.size) return empty('Everything was answered', 'If a headset asks for something this server doesn’t know, it shows up here');
-  return [h('div', h('h2', 'Unanswered requests'), h('p.second', 'What headsets asked for and this server doesn’t know yet')), h('ul.lines', [...by.values()].map(o => h('li', h('div', h('b.mono', o.name), o.app && h('p.second', o.app)), h('span.second', o.n + ' times, last ' + ago(o.at).toLowerCase()))))];
+  return [h('div.title', h('div', h('h2', 'Unanswered requests'), h('p.second', 'What headsets asked for and this server doesn’t know yet')), h('button.btn.small.quiet', {onclick: act(async () => { await api('DELETE', '/web/admin/unknown'); toast('Cleared. New ones show up here.'); await reload(); })}, 'Clear')), h('ul.lines', [...by.values()].map(o => h('li', h('div', h('b.mono', o.name), o.app && h('p.second', o.app)), h('span.second', o.n + ' times, last ' + ago(o.at).toLowerCase()))))];
 }

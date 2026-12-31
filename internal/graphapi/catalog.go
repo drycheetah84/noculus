@@ -77,6 +77,10 @@ func pin(s shape, path []string) {
 	}
 }
 
+// changes are fields that extraction ascribed to some queries by mistake,
+// because the same class of an app also sends the mutation.
+var changes = []string{"privacy_concept_set_privacy", "set_rl_xdevice_consent", "user_unblock", "xoc_follow_request_cancel_list", "xoc_group_create", "xoc_send_travel_notification"}
+
 func loadCatalog() map[string]catalogOp {
 	out := map[string]catalogOp{}
 	if err := json.Unmarshal(catalogJSON, &out); err != nil {
@@ -96,6 +100,11 @@ func loadCatalog() map[string]catalogOp {
 	for name, op := range out {
 		if op.Shape == nil {
 			op.Shape = shape{}
+		}
+		if strings.HasSuffix(name, "Query") { // reading never changes anything
+			for _, f := range changes {
+				delete(op.Shape, f)
+			}
 		}
 		for _, path := range rootOverrides[name] {
 			pin(op.Shape, strings.Split(path, "."))

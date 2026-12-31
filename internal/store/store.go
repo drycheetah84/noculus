@@ -937,6 +937,11 @@ func (s *Store) InsertUnknownOperation(ctx context.Context, docID, opName, appHi
 	return err
 }
 
+func (s *Store) ClearUnknownOperations(ctx context.Context) error {
+	_, err := s.Pool.Exec(ctx, `DELETE FROM unknown_graphql_operations`)
+	return err
+}
+
 func (s *Store) CountUnknownOperations(ctx context.Context) (int64, error) {
 	var n int64
 	err := s.Pool.QueryRow(ctx, `SELECT count(*) FROM unknown_graphql_operations`).Scan(&n)

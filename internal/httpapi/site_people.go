@@ -287,8 +287,8 @@ func (s *Server) webNotifications(_ http.ResponseWriter, r *http.Request, u stor
 	}
 	out, fresh := []map[string]any{}, 0
 	for _, n := range rs {
-		if n.Subject == "TEST_INVITE" {
-			continue // the open ones are listed below
+		if n.Subject == "TEST_INVITE" || graphapi.Brief(n.Subject) {
+			continue // test invitations are listed below, the others elsewhere
 		}
 		if n.Status == "PENDING" {
 			fresh++

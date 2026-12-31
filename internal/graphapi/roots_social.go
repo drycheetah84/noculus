@@ -40,7 +40,34 @@ func (x *exec) requestFollow(u *store.User, t store.User) bool {
 		kind = store.EdgeFollowRequest
 	}
 	x.fail(x.s.Store.AddEdge(x.ctx, u.ID, t.ID, kind))
-	return x.err == nil
+	if x.err != nil {
+		return false
+	}
+	name := firstNonEmpty(u.DisplayName, u.Username)
+	switch {
+	case r.out[kind]: // asked before
+	case kind == store.EdgeFollowRequest:
+		x.s.brief(x.ctx, t, "FOLLOW_REQUEST", u.ID, name, "Wants to follow you", peopleLink)
+	case r.in[store.EdgeFollow]:
+		x.s.Notify(x.ctx, t.ID, "FOLLOW", name, "Follows you back. You’re friends now.", peopleLink, map[string]any{"web": "/people/" + u.Username})
+	default:
+		x.s.Notify(x.ctx, t.ID, "FOLLOW", name, "Follows you now", peopleLink, map[string]any{"web": "/people/" + u.Username})
+	}
+	return true
+}
+
+const peopleLink = "systemux://aui-people-blended"
+
+// acceptFollow lets t follow u, if t asked to.
+func (x *exec) acceptFollow(u *store.User, t store.User) bool {
+	asked := x.relation(t.ID).in[store.EdgeFollowRequest]
+	if !x.ok(x.s.Store.PromoteEdge(x.ctx, t.ID, u.ID, store.EdgeFollowRequest, store.EdgeFollow)) {
+		return false
+	}
+	if asked {
+		x.s.Notify(x.ctx, t.ID, "FOLLOW_ACCEPTED", firstNonEmpty(u.DisplayName, u.Username), "Accepted your follow request", peopleLink, map[string]any{"web": "/people/" + u.Username})
+	}
+	return true
 }
 
 func (x *exec) forEachTarget(u *store.User, keys []string, f func(t store.User) bool) any {
@@ -105,7 +132,7 @@ var socialRoots = map[string]rootFunc{
 		})}
 	}),
 	"xoc_follow_request_accept": onUser(requesterKeys, func(x *exec, u, t *store.User) any {
-		if !x.ok(x.s.Store.PromoteEdge(x.ctx, t.ID, u.ID, store.EdgeFollowRequest, store.EdgeFollow)) {
+		if !x.acceptFollow(u, *t) {
 			return nil
 		}
 		o := Obj{"sent_follow_requestee": nil}

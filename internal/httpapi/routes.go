@@ -103,7 +103,9 @@ func (s *Server) deviceServiceRoutes(mux *http.ServeMux) {
 	// Services that need Meta's own infrastructure
 	for _, p := range vestaCalls {
 		for _, id := range []string{"ocid", "fbid"} {
-			mux.HandleFunc("POST /vesta_"+p+"_with_"+id+"_based_auth", s.handleVesta)
+			for _, m := range []string{"GET", "POST"} {
+				mux.HandleFunc(m+" /vesta_"+p+"_with_"+id+"_based_auth", s.handleVesta)
+			}
 		}
 	}
 	mux.HandleFunc("POST /rl_push_notification_subscribe", s.handleBrowserPush)
@@ -113,6 +115,11 @@ func (s *Server) deviceServiceRoutes(mux *http.ServeMux) {
 	// There is no push service to register with; headsets poll.
 	mux.HandleFunc("POST /push_token_register", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"success": true})
+	})
+	// Meta replaces the code of its React Native apps between system updates.
+	// An empty answer says that there is nothing newer.
+	mux.HandleFunc("GET /react_native_update", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{})
 	})
 	mux.HandleFunc("/", s.handleFallback)
 }

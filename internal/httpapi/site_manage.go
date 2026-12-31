@@ -52,6 +52,12 @@ func (s *Server) siteManageRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PATCH /web/admin/ota/{id}", s.webAdmin(s.adminUpdateOTARelease))
 	mux.HandleFunc("DELETE /web/admin/ota/{id}", s.webAdmin(s.adminDeleteOTARelease))
 	mux.HandleFunc("GET /web/admin/unknown", s.webAdmin(s.adminListUnknownOps))
+	on("DELETE /web/admin/unknown", func(_ http.ResponseWriter, r *http.Request, u store.User) (any, error) {
+		s.mu.Lock()
+		clear(s.unknownPaths) // each is recorded once until then
+		s.mu.Unlock()
+		return nil, s.Store.ClearUnknownOperations(r.Context())
+	})
 }
 
 // webAdminLink is webAdmin for downloads: a link can't send the header, so

@@ -105,7 +105,7 @@ func (x *exec) sendMessage() any {
 			}
 		}
 	}
-	_, err := x.s.Store.AddMessage(x.ctx, g.ID, x.viewer.ID, body, sticker)
+	_, err := x.s.send(x.ctx, g, x.viewer.ID, body, sticker)
 	x.fail(err)
 	return success
 }
@@ -307,7 +307,7 @@ var groupRoots = map[string]rootFunc{
 			return nil
 		}
 		for _, t := range x.invitees(u, "invited_user_ids", "user_ids") {
-			x.fail(x.s.Store.InviteToParty(x.ctx, p.ID, t.ID, u.ID))
+			x.fail(x.s.inviteToParty(x.ctx, p.ID, t, u.ID))
 		}
 		return Obj{"party": func() any { return x.partyObj(p) }}
 	}),
@@ -350,7 +350,7 @@ var groupRoots = map[string]rootFunc{
 		if !x.ok(err) || len(rs) == 0 {
 			return nil // nobody can be pulled in without having asked
 		}
-		x.fail(x.s.Store.InviteToParty(x.ctx, p.ID, t.ID, u.ID))
+		x.fail(x.s.inviteToParty(x.ctx, p.ID, *t, u.ID))
 		return Obj{"group_launch": nil, "viewer": x.viewerObj()}
 	}),
 	"xoc_oc_accept_recoordination": authed(func(x *exec, u *store.User) any { return success }),
