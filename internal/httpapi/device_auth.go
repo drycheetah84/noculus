@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -309,8 +310,14 @@ func (s *Server) handleDeviceLogin(w http.ResponseWriter, r *http.Request) {
 
 // handlePing answers connectivity checks. With a token it also tells the
 // headset whether that token is still good.
+// appOnlyToken is what system apps send while nobody is signed in: an app's id
+// without a session, "OC|1645408385501963|".
+var appOnlyToken = regexp.MustCompile(`^OC\|\d+\|$`)
+
+// handlePing tells the headset that its server can be reached. CompanionServer
+// (WifiModule.tryConnectToInternet) takes any answer but 200 for no internet.
 func (s *Server) handlePing(w http.ResponseWriter, r *http.Request) {
-	if s.requestToken(r) != "" {
+	if t := s.requestToken(r); t != "" && !appOnlyToken.MatchString(t) {
 		if _, err := s.principalFromRequest(r); err != nil {
 			writeAPIError(w, http.StatusUnauthorized, "invalid access token", "OAuthException", 190)
 			return

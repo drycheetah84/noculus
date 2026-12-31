@@ -162,6 +162,9 @@ func TestVideoEvidence(t *testing.T) {
 	if r := w.call("GET", "/ping?access_token="+w.ta, "", nil); r.code != 200 {
 		t.Fatalf("ping: %d", r.code)
 	}
+	if r := w.call("GET", "/ping?access_token=OC%7C1645408385501963%7C", "", nil); r.code != 200 {
+		t.Fatalf("ping of a headset without a session: %d", r.code)
+	}
 	if r := w.call("GET", "/ping?access_token=bad", "", nil); r.code != 401 {
 		t.Fatalf("ping with a bad token: %d", r.code)
 	}
