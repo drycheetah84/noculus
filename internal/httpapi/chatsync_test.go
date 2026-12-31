@@ -135,7 +135,7 @@ func TestHeadsetChat(t *testing.T) {
 	// Alice's waiting request ends at once, because Bobby read it.
 	start := time.Now()
 	a.sync("noculus_wait")
-	if time.Since(start) > 10*time.Second {
+	if time.Since(start) > 5*time.Second {
 		t.Fatal("waited for nothing")
 	}
 	a.expect("1", `SELECT count(*) FROM participants WHERE contact_id=? AND read_watermark_timestamp_ms=(SELECT max(timestamp_ms) FROM messages)`, bID)

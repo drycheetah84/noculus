@@ -37,7 +37,7 @@ const (
 	taskMessages  = "228"
 	taskThreads   = "145"
 	chatWaitQueue = "noculus_wait"
-	chatWaitTime  = 25 * time.Second
+	chatWaitTime  = 10 * time.Second // the headset gives up before 25
 	chatShown     = 200 // messages of an open chat
 )
 
