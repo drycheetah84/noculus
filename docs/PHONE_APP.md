@@ -1,14 +1,14 @@
 # Phone app
 
-`mobile/` replaces Meta's Horizon app for setting up a headset: it finds the headset over Bluetooth, makes it yours, connects it to Wi-Fi, gets it a device certificate and signs your account in. One Expo (React Native) codebase builds for Android and iOS.
+`mobile/` is the Noculus app. It has the store with installs on the headset, your headsets, messages, photos, people and settings. It also sets a headset up in place of Meta's app: it finds it over Bluetooth, makes it yours, connects it to Wi-Fi, gets it a device certificate and signs your account in. One Expo (React Native) codebase builds for Android and iOS.
 
-**Not tried on a real headset yet.** The headset side was worked out from the decompiled `com.oculus.companion.server` of build 53145330037100520. The tests and the browser preview talk to a simulated headset (`src/headset/sim.ts`) that was written from the same reading, so a mistake in that reading wouldn't show there.
+**The iPhone app has set up one real Quest 3.** The pages other than setup are newer and were tried in a browser and an Android emulator. The headset side was worked out from the decompiled `com.oculus.companion.server` of build 53145330037100520; the tests and the browser preview talk to a simulated headset (`src/headset/sim.ts`).
 
 ## What works on which headset
 
 | Step | Stock system | System built for your server |
 |---|---|---|
-| Find, claim, clock, Wi-Fi, name, status | should work | should work |
+| Find, claim, clock, Wi-Fi, name, status | should work | works |
 | Device certificate | refused: the headset only accepts packages signed by Meta's `FRL_EUREKA_SERVER_KEY` | needs `/pki/server-signing.pub.pem` in place of that key |
 | Account | refused: the headset checks the sessions with Meta's servers | needs Meta's hosts to lead to your server |
 
@@ -23,7 +23,7 @@ The GitHub workflow **Phone app** builds it on every push that changes `mobile/`
 - **Android**: download `noculus-android` from the run and install the APK. It is signed with React Native's public debug key, so only install builds from your own repository.
 - **iOS**: add `[ios]` to the commit message (Mac minutes count tenfold in a private repository). The result, `noculus-ios-unsigned`, must be signed before an iPhone accepts it, for example with Sideloadly or AltStore and an Apple ID. With a free Apple ID that lasts seven days.
 
-The app asks for the server's address. `http://` is only accepted for addresses in your own network.
+The app suggests `noculus.fluxless.net` and takes any other server's address. `http://` is only accepted for addresses in your own network.
 
 ## Working on it
 

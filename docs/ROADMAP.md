@@ -1,15 +1,16 @@
 # Roadmap
 
-The server answers every call that was found in the system apps of firmware 53145330037100520 (see the table in the README). An earlier version of this file claimed "111/111 persisted operations"; many of those replies used field names that no app reads, and about 900 operations weren't on the list. They have been replaced by resolvers built from the recovered response shapes.
+The server answers every call that was found in the system apps of firmware 53145330037100520 (see the table in SELF_HOSTING.md). An earlier version of this file claimed "111/111 persisted operations"; many of those replies used field names that no app reads, and about 900 operations weren't on the list. They have been replaced by resolvers built from the recovered response shapes.
 
 ## Left on the server
-- [ ] Try it on a headset. Watch `GET /admin/v1/unknown-operations` and the `unresolved` log lines.
+- [x] Try it on a headset: setup, sign-in, Store, installing apps, notifications and photo sync work on a Quest 3
+- [ ] Friends, parties and invitations between two headsets
 - [ ] Live updates: GraphQL subscriptions over a socket and MQTT push
 - [ ] Messages in the headset's own chat screen. `SocialPlatform` syncs them with msys over MQTT (`edge-mqtt.facebook.com:443`, topics `/ls_req` and `/ls_resp`), not GraphQL. Notifications open the website's chat in the browser until then
 - [ ] Reply fields of `/account_migration_status_query` and `/user_checks*` are a best guess
 - [ ] Content ratings and age ratings for Store apps
 - [ ] Rate limits per route, object storage, encrypted PKI at rest, dashboards
-- [ ] CI workflow, systemd unit, reverse proxy samples
+- [ ] Reverse proxy samples
 
 ## Website
 - [x] Store, app pages, accounts, library, headsets with remote install, app management for administrators
