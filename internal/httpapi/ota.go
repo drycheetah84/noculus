@@ -64,14 +64,21 @@ func (s *Server) handleFirmwareOTAUpdate(w http.ResponseWriter, r *http.Request)
 			_ = s.Store.TouchDevice(r.Context(), deviceID)
 		}
 	}
-	if deviceID == "" && s.Cfg.OTARequireDevice {
-		writeAPIError(w, http.StatusUnauthorized, "valid device access token required", "OAuthException", 190)
-		return
-	}
-
 	q, err := ota.ParseFields(qv.Get("fields"))
 	if err != nil {
 		writeAPIError(w, http.StatusBadRequest, "invalid fields: "+err.Error(), "GraphMethodException", 100)
+		return
+	}
+	if deviceID == "" && s.Cfg.OTARequireDevice {
+		// Strangers learn nothing about releases. It isn't an error, though: a
+		// new headset checks before anybody signed in, and its setup (NuxOta)
+		// can't go on after OTA_CHECK_ERROR.
+		s.Log.Info("ota_check without a headset's session", "serial", qv.Get("device_serial"), "version", qv.Get("version"))
+		key := "ota"
+		if q.Kind == ota.KindTrain {
+			key = "app_update"
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"update_interval": interval, key: []any{}})
 		return
 	}
 	if q.Kind == ota.KindTrain {

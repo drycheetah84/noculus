@@ -89,7 +89,7 @@ GraphQL handlers for OTA.
 Implemented in `internal/ota` (pure protocol logic) and `internal/httpapi/ota.go`:
 
 - `GET /firmware_ota_update` — parses `fields`, resolves the device from the `device-access-token`
-  header (`META_OTA_REQUIRE_DEVICE_TOKEN`, default on), picks the device's release channel
+  header (`META_OTA_REQUIRE_DEVICE_TOKEN`, default on: without one the answer is an empty list, because setup stops at an error), picks the device's release channel
   (`devices.ota_channel`, default `stable`) and returns `{update_interval, ota:[...]}`.
   Train checks list the apps with `system_update` in their metadata.
 - Selection: same device type; strictly newer `target_version` (or exactly `requested_version`);
