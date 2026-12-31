@@ -1,97 +1,88 @@
-# Private Horizon / Meta Backend (`meta-backend`)
+# Noculus
 
-A production-oriented Go reimplementation of the **server-side HTTP/GraphQL APIs** that Meta's stock HorizonOS system apps expect for an unlocked Quest 3 (`eureka`) running a private backend network.
+**Your Quest 3, without Meta's servers.** Noculus is a free, community-run replacement for the servers behind a Quest: accounts, store, friends, parties, messages, photos and app installs. Your headset keeps its normal system and talks to Noculus instead.
 
-This service is designed to sit behind a normal HTTPS reverse proxy on your own domain, as the backend for **URL-patched OTA builds** distributed among a private group. The headset OS itself (kernel, HAL, tracking, controllers, compositor) is untouched.
+**[noculus.fluxless.net](https://noculus.fluxless.net)** is our server. Everybody can sign up. You can also [run your own](docs/SELF_HOSTING.md).
 
-> **Safety boundary:** this repo contains **no controller-pairing logic** and never touches RUBY/Syncboss controller certificates or NVRAM. Device-identity PKI implemented here is for backend/device authentication only. Controller pairing lives on-device in `/persist` and Syncboss firmware and continues to work offline.
+> [!CAUTION]
+> **This can permanently break your headset.** It needs an unlocked bootloader and replaces part of the system. Very few headsets have done it. Only use one that is yours and that you can afford to lose. If somebody else bought it, they have to read this and decide.
 
-## What is implemented
+Noculus is an independent hobby project. It isn't made by, connected to or endorsed by Meta. Quest and Meta are trademarks of Meta Platforms.
 
-- **GraphQL persisted-query router** (`GET/POST /graphql`)
-  - Dispatches by `client_doc_id` / `doc_id` / `doc` + `X-FB-Friendly-Name` / `fb_api_req_friendly_name`
-  - Parses AppSafety-style JSON bodies (`doc_id`, JSON-string `variables`, `access_token`) and Horizon/OCMS-style form/JSON bodies (`client_doc_id`, `variables`, headers)
-  - Embeds the **98 operations** extracted from persisted-query maps shipped in `AppSafety`, `DeviceAuthServer`, `Horizon`, `OCMS`, `IdentityManagement`, `RLTrustService`
-  - Records every unknown/unimplemented operation in Postgres (`unknown_graphql_operations`) with doc id, friendly name, app hint, variables
-- **DeviceAuthServer protocol** (`graph.facebook-hardware.com` paths)
-  - `POST /ota_request`, `POST /login_request`, `POST /register`, `POST /login`, `GET /ping`
-  - RSA-SHA256 challenge/signature verification, chain validation against the private root CA, device registration, opaque device access tokens (`dva_…`)
-  - Private device PKI: root CA + intermediate CA creation, device certificate issuance (CSR or generated RSA-3072), CRL signing (`/pki/root.pem`, `/pki/intermediate.pem`, `/pki/crl`)
-- **Identity / accounts**
-  - `POST /api/v1/auth/register`, `/login`, `/logout`, `GET /api/v1/me`, `GET /api/v1/apps`
-  - Argon2id passwords, opaque user tokens (`omu_…`), session management in Postgres
-- **Store / catalog / library (OCMS handlers)**
-  - Real database-backed handlers for `ActiveEntitlements`, `ExpiredEntitlements`, `AppStoreItems`, `AppsForPackageNames`, `AppBinaryCombinedQuery`, `DefaultApps*`, `DeviceManifest`, `ReleaseChannelsQuery`, `GetQ4bConsentedApps`, cloud backups (`GetUserCloudBackups`, `FetchUserCloudBackup`, `DeleteUserCloudBackup`, `RestoreCloudBackupToDevice`) and more
-- **Binary/asset/backup delivery**
-  - Content-addressed blob store with atomic writes, path traversal protection, HTTP Range support
-  - `GET /binaries/download/{id}`, `GET /assets/download/{sha}`, `GET /backups/download/{id}` (authenticated)
-- **Admin HTTP API** (Bearer `META_ADMIN_TOKEN`)
-  - Create/list users, create/list apps, multipart APK binary upload, grant/revoke entitlements, multipart OTA release upload, feature flags, list unknown GraphQL operations
-- **Telemetry sinks** (`/logging_client_events`, Parfait upload paths, package part ingest)
-- **Operations**: JSON logs (`slog`), request IDs, timeouts, panic recovery, Prometheus-style `/metrics`, `/healthz`, `/readyz`, graceful shutdown
-- **Deployment**: Dockerfile (distroless, non-root), docker-compose with PostgreSQL 17, `.env.example`
+## What works
 
-## Quick start
+| | Quest 3 | Quest 2 |
+|---|---|---|
+| Unlocking | with [Quest3Unlocker](https://github.com/GoshaByte/Quest3Unlocker) | the same tool, one build only, and it calls that unreliable |
+| Setup and sign-in | yes | not tried |
+| Store, installing and starting apps | yes | not tried |
+| Notifications, photo sync | yes | not tried |
+| Friends, parties | built, hardly tried between headsets | not tried |
+| Chats | website, phone app and the headset's browser | not tried |
+| Installing Noculus on it | yes | **not yet.** Images can be made, but nobody has started one |
 
-```bash
-cp .env.example .env
-# edit .env: set META_ADMIN_TOKEN, META_PUBLIC_BASE_URL, etc.
-docker compose --env-file .env up --build -d
-curl http://localhost:8080/healthz
+**What doesn't work:** Meta's own chat screen, Horizon Worlds, buying apps, and anything you bought from Meta. Apps that check your purchase with Meta may not start. Your controllers and tracking aren't touched.
+
+## Get started
+
+1. **Make an account** at [noculus.fluxless.net](https://noculus.fluxless.net). It works on the website, in the phone app and in the headset.
+2. **Look around first.** The store, people, chats and photos work on the website without a headset.
+3. **Install it on your Quest 3** with the [step-by-step guide](docs/INSTALL.md). Read all of it before you start.
+
+The short version, for a Quest 3 that is already unlocked with Quest3Unlocker:
+
+```powershell
+curl.exe -o noculus-patcher.exe https://noculus.fluxless.net/downloads/noculus-patcher-windows.exe
+.\noculus-patcher.exe flash
 ```
 
-Build/run directly (Go 1.27+):
+The tool reads the build from your headset, downloads Meta's update for it, makes the changed images **on your own computer**, checks everything and asks you before it writes. We don't host Meta's system or changed copies of it. [Mac and Linux](https://noculus.fluxless.net/images) work too.
 
-```bash
-go build ./cmd/meta-server
-./meta-server   # reads env vars; requires a reachable PostgreSQL
-```
+## Using our server
 
-`GET /pki/root.pem` exposes the automatically generated private root CA. The root/intermediate private keys are stored in `META_PKI_DIR` (mode 0600, directory 0700) — keep that directory encrypted and backed up.
+- **It's a hobby.** It can be down, change or go away. Keep copies of what matters to you.
+- **It isn't private like an encrypted messenger.** Whoever runs the server could read messages and see photos stored on it.
+- **Only upload apps that you made or are allowed to share.** No pirated games. New apps are looked at before they show up in the store.
+- **Be decent.** You can block and report people from their profile.
+- **What it stores:** your account, messages, photos, uploaded apps, and your headset's serial number, certificate and sign-ins.
 
-## Admin examples
+## For developers
 
-```bash
-# Create a friend account
-curl -sS -X POST https://api.example.com/admin/v1/users \
-  -H "Authorization: Bearer $META_ADMIN_TOKEN" \
-  -H 'Content-Type: application/json' \
-  -d '{"email":"friend@example.com","username":"friend","display_name":"Friend","password":"changeme-long-password"}'
+Everybody can publish. Sign in, open [Developer](https://noculus.fluxless.net/developer) and upload an APK. You get release channels with testers, a store page, reviews, achievements, leaderboards and statistics. Your app stays between you, your team and your testers until it's approved.
 
-# Create an app in the catalog
-curl -sS -X POST https://api.example.com/admin/v1/apps \
-  -H "Authorization: Bearer $META_ADMIN_TOKEN" \
-  -H 'Content-Type: application/json' \
-  -d '{"package_name":"com.example.homebrew","display_name":"Homebrew Demo","category":"Games","version":"1.0.0","version_code":1}'
+## Help
 
-# Upload its APK (app id from response)
-curl -sS -X POST https://api.example.com/admin/v1/apps/APP_ID/binaries \
-  -H "Authorization: Bearer $META_ADMIN_TOKEN" \
-  -F version=1.0.0 -F version_code=1 -F file=@app.apk
+- **The headset doesn't start:** hold power and volume down for the bootloader, connect it, and run `noculus-patcher restore`. [More](docs/INSTALL.md#if-something-goes-wrong)
+- **An app won't install or something loads forever:** open an issue with your headset's build, what you did and what it said. Leave out serial numbers, tokens and codes.
 
-# Grant entitlement
-curl -sS -X POST https://api.example.com/admin/v1/users/USER_ID/entitlements/APP_ID \
-  -H "Authorization: Bearer $META_ADMIN_TOKEN"
+## Documentation
 
-# Watch which GraphQL operations the headset calls that are not implemented yet
-curl -sS https://api.example.com/admin/v1/unknown-operations \
-  -H "Authorization: Bearer $META_ADMIN_TOKEN"
-```
+| | |
+|---|---|
+| [INSTALL.md](docs/INSTALL.md) | putting Noculus on a Quest 3, and going back |
+| [SELF_HOSTING.md](docs/SELF_HOSTING.md) | your own server, administration, what is implemented |
+| [PHONE_APP.md](docs/PHONE_APP.md) | the Android and iOS app |
+| [BUILD_IMAGE.md](docs/BUILD_IMAGE.md) | how the patcher works, Quest 2 |
+| [PROTOCOL.md](docs/PROTOCOL.md) | notes on how the headset talks to its servers |
+| [ROADMAP.md](docs/ROADMAP.md) | what is left |
 
 ## Repository layout
 
 ```
 cmd/meta-server/          entrypoint, graceful shutdown
 internal/config/          env configuration
-internal/database/        pgx pool + embedded SQL migrations
-internal/store/           PostgreSQL data access (users, sessions, devices, certs, apps, binaries, entitlements, backups, OTA, telemetry)
+internal/database/        the SQLite file, its tables and how Go values are stored
+internal/store/           data access (users, sessions, devices, certs, apps, binaries, entitlements, backups, OTA, telemetry)
 internal/auth/            Argon2id password hashing, opaque session tokens
 internal/pki/             private root/intermediate CA, device cert issuance, CRL, challenge signature verification
 internal/blob/            content-addressed blob store
-internal/graphapi/        persisted-query registry (98 ops), request parsing, handlers
-internal/httpapi/         HTTP server, middleware, DeviceAuth endpoints, admin/public APIs, metrics
-docs/PROTOCOL.md          reverse-engineered protocol notes
-docs/ROADMAP.md           completion checklist
+internal/ota/             OSUpdater release-check protocol: fields parser, OTA package inspection, release selection
+internal/graphapi/        GraphQL for native and React Native apps, text queries, Platform SDK
+internal/httpapi/         HTTP server, website, middleware, DeviceAuth endpoints, admin/public APIs, metrics
+docs/                     guides and protocol notes
+mobile/                   phone app (Android and iOS)
+cmd/noculus-patcher/      makes and installs system images
+tools/firmware/           scripts that extract the React Native documents from the OTA
 ```
 
 ## Development
@@ -101,6 +92,12 @@ go vet ./...
 go test ./...
 ```
 
+The Go module is still called `meta-backend`, the name this started with.
+
+The tests need nothing installed. Each makes its own database file.
+
+To copy the database while the server runs, use `sqlite3 data/noculus.db ".backup copy.db"`: the newest changes can still be in `noculus.db-wal`.
+
 ## Protocol extraction provenance
 
-All protocol details in this repository were derived offline from APKs already on the device under `../extracted` and `../reverse` (JADX decompilation of `AppSafety`, `DeviceAuthServer`, `Horizon`, `OCMS`, `IdentityManagement`, `RLTrustService`). Persisted-query doc ids come verbatim from each APK's `assets/*_client_persist_ids.json`.
+Everything here was derived offline from the Quest 3 OTA (firmware 53145330037100520): JADX decompilation of the system apps, their `*_client_persist_ids.json` assets, and the Hermes bytecode of the React Native bundles. No Meta code or assets are included.

@@ -9,12 +9,15 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"time"
 )
 
 // Store is a content-addressed, crash-safe local blob store. Files are written
 // to a temp file, fsynced, then atomically renamed to blobs/<sha[:2]>/<sha>.
 type Store struct {
 	Root string
+	mu   sync.Mutex // serialises publishing and removing files
 }
 
 func New(root string) (*Store, error) {
@@ -55,7 +58,11 @@ func (s *Store) Save(r io.Reader) (sha string, size int64, rel string, err error
 	sha = hex.EncodeToString(h.Sum(nil))
 	rel = filepath.Join("blobs", sha[:2], sha)
 	dst := filepath.Join(s.Root, rel)
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if _, statErr := os.Stat(dst); statErr == nil {
+		now := time.Now() // in use again: keep RemoveIdle away
+		_ = os.Chtimes(dst, now, now)
 		_ = os.Remove(tmpName)
 		return sha, size, rel, nil
 	}
@@ -119,4 +126,23 @@ func (s *Store) Open(rel string) (*os.File, int64, error) {
 // SaveBytes is a convenience wrapper for small payloads.
 func (s *Store) SaveBytes(data []byte) (sha string, size int64, rel string, err error) {
 	return s.Save(strings.NewReader(string(data)))
+}
+
+// RemoveIdle deletes a file that was not saved again within the given time and
+// reports whether it is gone. The caller must know that nothing refers to it.
+func (s *Store) RemoveIdle(rel string, idle time.Duration) (bool, error) {
+	full, err := s.Resolve(rel)
+	if err != nil {
+		return false, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, err := os.Stat(full)
+	if errors.Is(err, os.ErrNotExist) {
+		return true, nil
+	}
+	if err != nil || time.Since(st.ModTime()) < idle {
+		return false, err
+	}
+	return true, os.Remove(full)
 }

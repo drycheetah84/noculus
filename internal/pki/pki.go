@@ -100,8 +100,15 @@ func (a *Authority) loadOrCreateServerKey() error {
 			return errors.New("cannot parse server signing key")
 		}
 		a.ServerKey = key
-	} else {
-		key, err := rsa.GenerateKey(rand.Reader, 3072)
+		// System images only have room for a 2048-bit key. Keep an older one aside.
+		if key.N.BitLen() != 2048 {
+			if err := os.Rename(keyPath, filepath.Join(a.Dir, fmt.Sprintf("server_sign.%d.key", key.N.BitLen()))); err != nil {
+				return err
+			}
+		}
+	}
+	if !fileExists(keyPath) {
+		key, err := rsa.GenerateKey(rand.Reader, 2048)
 		if err != nil {
 			return err
 		}

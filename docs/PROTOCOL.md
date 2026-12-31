@@ -19,7 +19,7 @@ Two client shapes are observed:
    - `GraphQLQueryConstants` documents GraphQL query snippets: `ITEM_CORE_ATTRIBUTES` with fields like `id, display_name, category, latest_supported_binary {id, package_name, version, version_code, uri, size, obb_binary}`, `cover_square_image`, `cover_landscape_image`, `is_viewer_entitled`, `entitlement {id, last_used, signed_token(machine_id: $machine_id)}`.
 
 ### Extracted operation catalogue
-98 unique operations across 8 persisted-query files (no doc id collisions). See `internal/graphapi/registry_gen.go`.
+524 operations of the native apps, with the response shape their readers expect: `internal/graphapi/catalog.json`. The first 98 are also listed in `registry_gen.go`.
 Examples:
 - Horizon/Identity: `UserAccountQuery`, `CapabilitiesQuery`, `IsSalsaQuery`, `FetchHorizonProfileIdentitySyncedQuery`, MVAN/age-gate operations
 - OCMS: `ActiveEntitlements`, `ExpiredEntitlements`, `AppStoreItems`, `AppsForPackageNames`, `AppBinaryCombinedQuery`, `AssetFilesListQuery`, `AssetListAndBinaryIdQuery`, `GetUserCloudBackups`, `FetchUserCloudBackup`, `DeleteUserCloudBackup`, `RestoreCloudBackupToDevice`, `DeviceManifest`, `SyncDeviceManifest`, `ReleaseChannelsQuery`, `GetQ4bConsentedApps`
@@ -130,10 +130,10 @@ From `DeviceAuth.drkRegisterChallengeRequest`, `DeviceCert.createRegistrationCha
    - Response: `{registration_challenge_pkg}` = server-signed RS256 JWT (issuer `FRL_EUREKA_SERVER_KEY`) with claims `{serial, product, registration_nonce, registration_challenge, di3_preferred}`. The device verifies it with the pinned public key for the issuer (`DeviceCertServerConstants.FRL_EUREKA_SERVER_KEY`) and checks `serial`; `registration_nonce` must be the device nonce it generated via `IDeviceCert.createNonce(REGISTRATION, 3600, true, 32)`.
 2. `POST /remote_provisioning_register`
    - Request: `{access_token, registration_pkg, drk_cert | user_access_token}` or DI3 without those fields.
-   - `registration_pkg` = JWT with claims `{serial, product, challenge, challenge_sig, sig_algorithm, device_identity_pubkey, soc_serial?, pairing_identity_pubkey?}`, plus either `iss:"DRK"` (signed with the device DRK, alg RS256 in header, signature over `header.payload`) or DI3 evidence `bcc_chain`, `cbor_receipt`, `cbor_receipt_sig` (alg `none`).
+   - `registration_pkg` = JWT with claims `{serial, product, challenge, challenge_sig, sig_algorithm, device_identity_pubkey, soc_serial?, pairing_identity_pubkey?}`, plus either `iss:"DRK"` (signed with the device DRK, alg RS256 in header, signature over `header.payload`) or DI3 evidence `bcc_chain`, `cbor_receipt`, `cbor_receipt_sig` (alg `none`). An unlocked headset sends neither: `createRegistrationPackage` skips the DRK and DI3 unless the secure state is `SECURE`, seen on a real Quest 3. The server accepts that.
    - `challenge_sig` is base64 (std, no wrap) over the UTF-8 `challenge` string, signed with the identity key: RSA PKCS#1 v1.5 or ECDSA ASN.1 with SHA-256 (`getSigningAlgorithm()` returns `SHA256withECDSA` on ECC devices).
    - `drk_cert` is URL-safe base64 of the DRK X.509 DER certificate (Java `Base64.encodeToString(encoded, 8)`), not PEM.
-   - Response: `{device_identity_cert_pkg}` = server-signed RS256 JWT with claims `{serial, device_identity_cert, pairing_identity_cert?}`. `installAllCertificates` validates the server signature, checks `serial`, parses the certificate(s) and requires the public key to equal the device's existing keystore key.
+   - Response: `{device_identity_cert_pkg}` = server-signed RS256 JWT with claims `{serial, device_identity_cert, pairing_identity_cert?}`; this server never sends the pairing certificate, and only answers a signed-in user who owns the serial number (or claims it first). `installAllCertificates` validates the server signature, checks `serial`, parses the certificate(s) and requires the public key to equal the device's existing keystore key.
 3. Private trust anchor requirement: a private server cannot sign with Meta's FRL keys. The OTA build must replace the `FRL_EUREKA_SERVER_KEY` public key constant in `DeviceCertServerConstants` with the key served at `GET /pki/server-signing.pub.pem`. No private key material ever leaves `META_PKI_DIR`. DI3/DICE chains are rooted in vendor provisioning roots not controlled by a private server, so DI3 evidence is checked for presence/shape only (server logs it and issues the cert).
 
 ## Other endpoints observed in strings
@@ -151,3 +151,56 @@ From `DeviceAuth.drkRegisterChallengeRequest`, `DeviceCert.createRegistrationCha
 - Standard OkHttp pin string `sha256/...` not found in scanned JARs/APKs/native libs.
 - `CertificatePinner` classes and native `verify_pin` symbols exist across many apps (Horizon, OCMS, AppSafety, DeviceAuthServer, etc.).
 - Implementation strategy: patch base URLs in an OTA to a domain with a valid public CA certificate (Let's Encrypt); OkHttp `CertificatePinner` is host-specific so a new hostname with no configured pins is normally unpinned. Custom native pin checks must be verified/patched per build. The stock DeviceAuthServer/AppSafety pinning factories (`FbCertificatePinnerFactory.create(Build.TIME)`) require URL/CA/pin analysis during OTA build; device trust anchors can be replaced with the private root CA.
+
+## Horizon account login (`Horizon.apk`, firmware 53145330037100520) — implemented
+
+Read from `com.oculus.horizon.api.ApiServiceInterface`, `com.oculus.auth.api.AuthMethods`,
+`com.oculus.auth.control.net.{OcMethods,MtMethods}` and `com.oculus.horizon.platform.PresenceManager`
+(Retrofit 1 + Gson). `Authorization` is `OAuth <token>`; the logged-out token is `OC|<app id>|<login token>`
+(optionally `OC|<app id>|<login token>|{"device_access_token":"..."}`).
+
+| Call | Request | Response |
+|---|---|---|
+| `POST /login` | JSON `{email, password, fb_access_token}` | `LoginResponse {access_token, uid}` |
+| `POST /logout` | JSON `{device_id}` | `{success: bool}` |
+| `POST /authenticate_application` | form `app_id, package_name, push_token, app_signer, app_installer, app_version, device_scoped` | `LoginResponse` |
+| `POST /device_scoped_user_access_token` | form `device_access_token, device_serial` | `LoginResponse` |
+| `POST /accounts_logout` | — | `{success: "true"}` (String) |
+| `POST /user_heartbeat?current_status=ONLINE` | form `app_id_override, launch_type, push_token, ...` | `{seconds_until_next_call_due: long, users_to_ping: []}` |
+
+`POST /login` is shared with DeviceAuthServer's certificate login (different stock host); the server
+dispatches on the presence of `device_certificate`/`signed_challenge`.
+
+Hard-coded GraphQL doc ids (`POST /graphql?doc_id=<id>`, form field `variables`):
+
+| doc_id | Purpose | Variables | Response (`data.`) |
+|---|---|---|---|
+| `5475470739195385` | ping session | `data{is_primary_user, version_name, device_serial}` | `xoc_ping_session{was_session_terminated}` |
+| `7425457234211071` | uplevel profile token | — | `xoc_uplevel_profile_token_to_frl_token{frl_account_id, frl_token, frl_user_id}` |
+| `5770661926333638` | get app id | — | `viewer{app_id}` |
+| `6404102409618114` | profile access token | `data{profile_id, app_id}` | `xfr_create_profile_token{profile_tokens:[{access_token}]}` (exactly one) |
+| `8761145840604822` | set device owner | `input{}` | ignored by the client |
+
+Tokens minted by these calls are ordinary opaque user sessions (`omu_…`). A device token can read as
+its owner but cannot be exchanged for a user token.
+
+## React Native apps — implemented
+
+The bundles of AvatarEditor, FirstTimeNux, HzOSGallery, Integrity, Store are Hermes bytecode with compiled Relay documents. `tools/firmware/relay_extract.py` and `relay_compile.py` turn them into `internal/graphapi/relay.json.gz` (513 operations).
+
+- Request: `POST /graphql`, form fields `doc_id`, `variables`, `access_token`. Reply: `{"data": ..., "extensions": {"is_final": true}}`.
+- Relay needs `__typename` on every object behind an abstract type, and `__isX` markers for interfaces.
+- The Store draws a tile or shelf only if its `rendering_strategy` has a `__typename` it knows, such as `XOCExploreModularStoryRenderingStrategy`.
+- `offer:<app>`, `section:<name>`, `shelf:<kind>:<query>`, `wish:<app>`, `review:<app>:<user>` and `order:<app>` are ids made up by this server and accepted by `node`.
+
+## First sign-in of a headset — implemented
+
+| Call | Purpose |
+|---|---|
+| `POST /device/login` | returns `user_code`, `device_code`, `verification_uri` |
+| `POST /device/login_status` | polled with `device_code` until the user approved |
+| `oculus_device_fetch_login_nonce_detail`, `hw_device_accept_login_nonce`, `hw_device_verify_login_nonce` | sign-in with a scanned code; the token is given out once, to the headset that scanned it, after the phone confirmed the number |
+
+## System app updates — implemented
+
+`GET /firmware_ota_update?fields=update_interval,app_update.os_build_number(..){..}` lists plain APKs. The updater compares `version_code` with the installed package and also installs packages that are missing. `train_id` and `train_version` are read as numbers. A paired accessory uses the `ota` edge with `paired_headset_*` arguments and its own `device_type`; upload its package with that device type.

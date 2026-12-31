@@ -1,58 +1,33 @@
-# Completion Roadmap
+# Roadmap
 
-Status legend: `[x]` done, `[~]` partial/stub, `[ ]` todo.
+The server answers every call that was found in the system apps of firmware 53145330037100520 (see the table in SELF_HOSTING.md). An earlier version of this file claimed "111/111 persisted operations"; many of those replies used field names that no app reads, and about 900 operations weren't on the list. They have been replaced by resolvers built from the recovered response shapes.
 
-## Checkpoint 1 — Server foundation
-- [x] Go module, config, structured logging, graceful shutdown
-- [x] PostgreSQL schema + embedded migrations
-- [x] Argon2id accounts, opaque user/device sessions
-- [x] Private root + intermediate CA, device cert issuance (CSR or RSA-3072), CRL
-- [x] Content-addressed blob store with safe path resolution
-- [x] 98-operation persisted-query registry extracted from APK assets
-- [x] GraphQL request parser (AppSafety JSON, persisted form/JSON, headers, GET)
-- [x] Core identity/store/consent handlers + unknown/unimplemented op telemetry
-- [x] DeviceAuth `/ota_request`, `/login_request`, `/register`, `/login`, `/ping`
-- [x] Admin API (users, apps, binaries, entitlements, OTA release upload, flags, unknown ops)
-- [x] Binary/asset/backup download endpoints with Range support
-- [x] `/healthz`, `/readyz`, `/metrics`, unit tests, Docker/compose
+## Left on the server
+- [x] Try it on a headset: setup, sign-in, Store, installing apps, notifications and photo sync work on a Quest 3
+- [ ] Friends, parties and invitations between two headsets
+- [ ] Live updates: GraphQL subscriptions over a socket and MQTT push
+- [ ] Messages in the headset's own chat screen. `SocialPlatform` syncs them with msys over MQTT (`edge-mqtt.facebook.com:443`, topics `/ls_req` and `/ls_resp`), not GraphQL. Notifications open the website's chat in the browser until then
+- [ ] Reply fields of `/account_migration_status_query` and `/user_checks*` are a best guess
+- [ ] Content ratings and age ratings for Store apps
+- [ ] Rate limits per route, object storage, encrypted PKI at rest, dashboards
+- [ ] Reverse proxy samples
 
-## Checkpoint 2 — Full protocol fidelity
-- [x] 111/111 persisted operations have registered handlers (98 from persisted-query assets + 13 AppSafety hard-coded doc ids)
-- [x] Q4B/ITAP managed store handlers (`ManagedApps`, `ManagedAppImages`, `CompanyApps`, `ItapDeviceConfigQuery`, `GetAppInstallStatus`, `GetDefaultAppsConfig`, `DefaultAppsConfig`, `AssignOptionalApp`, `CreateItapApp`, `UpdateItapApp`, ACS/WPS/battery ops) with inline-fragment `__typename` values
-- [x] AppSafety PHA verdict / post-install / periodic scan / uninstall / remote-removal / safety-signal / attestation handlers + package-part ingest
-- [~] Exact response-shape verification for every GraphQL operation against decompiled Java and live captures (root fields verified from callers for Q4B/AppSafety; granular fields for legacy oculus-schema store ops remain best-effort)
-- [~] OCMS operation detail: store catalog pagination, IAP, cloud backup upload path still needs live capture
-- [~] IdentityManagement / Horizon operations: profile/capabilities/MVAN/age-gate/integrity handlers present; exact field names need capture
-- [~] RLTrust consent flows: permissive empty handlers present; events/decisions persistence pending
-- [x] DeviceAuth remote provisioning (`/remote_provisioning_registration_request`, `/remote_provisioning_register`) including DRK/DI3 challenge package formats (server-side JWT flow; private OTA must pin `ServerPubPEM` as `FRL_EUREKA_SERVER_KEY` and DI3 evidence is accepted structurally)
-- [~] Device Auth token extension + `/ping` validation semantics (ping responds ok; token extension/TTL refresh not yet enforced)
-- [ ] Public account-manager (Android `AccountManager`) compatibility layer for `auth.meta.com` / OAuth login flow
-- [ ] `UserServer2` profile/avatar sync handlers
-- [ ] Cloud backup upload endpoint (currently metadata/list/fetch/delete only; upload path needs capture)
-- [ ] OTA delivery: `update_engine`/Omaha XML + payload/properties serving endpoint (pending OSUpdater protocol completion)
-- [ ] Cloud profiles / sync, push notifications / MQTT stubs where required to prevent crashes
-- [ ] Friends/presence/social platform handlers (for private network)
-- [ ] Store/PackageInstaller signature expectations analysis + integration with private-signed system key set
+## Website
+- [x] Store, app pages, accounts, library, headsets with remote install, app management for administrators
+- [x] Developer portal: apps owned by a team, builds, release channels, review, achievements, leaderboards, add-ons, destinations, statistics
+- [x] People, parties, messages, notifications and photos; writing reviews; account settings; accounts, reports and system updates for administrators
+- [ ] Release channels and SDK definitions haven't been tried with a real headset
+- [x] Headset sign-in needs a certificate from this server; certificates need a signed-in owner
+- [ ] Verify the factory key (DRK) of a headset. Until then somebody with an account could register a serial number before its owner does
 
-## Checkpoint 4 — OTA delivery endpoint (in progress)
-- [~] Reverse `OSUpdater` `/firmware_ota_update` protocol (research notes in `docs/RESEARCH_OTA.md`)
-- [ ] Implement `GET /firmware_ota_update` (fields parser, release channel selection, `ota`/`app_update` JSON responses)
-- [ ] OTA payload download endpoint with Range support + `extra_install_options` (offset/size/headers)
-- [ ] Serve `OTAClientEventCheckpoint` / NuxOta `pacific_day_zero_update_complete` (already 200 OK)
-- [ ] AccountManager / OAuth compatibility layer (`auth.meta.com`, `/oauth2/v4/token`, `/device_scoped_user_access_token`)
-
-## Checkpoint 3 — OTA build pipeline
-- [ ] Linux build script: full OTA → `payload_dumper` → ext4 unpack → patch URLs/CA roots → unified signing key re-sign all system apps → rebuild `vbmeta_system` → `ota_from_target_files` package
+## OTA build pipeline
+- [x] `noculus-patcher` (`/images` on the website): build number in, checked images out, with server names and the server key changed (see `BUILD_IMAGE.md`)
+- [x] Flash them to a headset: it starts and finishes setup
+- [x] `noculus-patcher flash` on a headset
+- [ ] `noculus-patcher restore` on a headset; so far only a simulated one
+- [~] `tools/ota/build_image.py`: makes a verified one-line test image (see `BUILD_IMAGE.md`); `build_ram_boot.py`: a test image for `fastboot boot`. Next: try the RAM image on a headset, then patch server addresses, trust keys and app signatures
 - [ ] `otacerts.zip` private OTA key support
 - [ ] OTA self-hosting endpoint + client patching validation on sacrificial unit
-
-## Checkpoint 4 — Production hardening
-- [ ] Integration tests against PostgreSQL (testcontainers or CI service)
-- [ ] Rate limiting, request size quotas per route, structured audit coverage
-- [ ] S3/object-storage backend option for large binaries
-- [ ] Encrypted PKI-at-rest / external KMS option
-- [ ] Backup/restore docs, systemd unit, Caddyfile/nginx samples, CI workflow
-- [ ] Metrics dashboards / alerts
 
 ## Explicit non-goals / safety boundaries
 - Never touch controller pairing certs/NVRAM or instruct users to re-pair/reset controllers

@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Sign in to Noculus</title>
+<link rel="icon" href="/site/eye.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/site/style.css">
+<style nonce="{{NONCE}}">
+.card{display:grid;gap:24px;max-width:468px;align-content:start}
+.card form,.card form>div{display:grid;gap:16px}
+#code{height:64px;font-size:24px;letter-spacing:.12em;text-align:center;text-transform:uppercase}
+#msg:empty{display:none}
+</style>
+<header><div class="bar"><a class="brand" href="/" aria-label="Noculus home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9c4.5 6 13.5 6 18 0M6.8 12.4 5 16M12 13.6v4M17.2 12.4 19 16"/></svg>Noculus</a></div></header>
+<main class="card" data-registration="{{REGISTRATION}}">
+<h1>Sign in to Noculus</h1>
+<form id="step1">
+ <label for="code">Code shown in the headset <input id="code" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" maxlength="9" placeholder="ABCD-EFGH" required></label>
+ <button class="btn">Continue</button>
+</form>
+<form id="step2" hidden>
+ <p class="second"><strong id="dev"></strong> will be signed in to your account. Only continue if this is your headset and it shows the code <strong id="shown"></strong>.</p>
+ <div id="old">
+  <label for="login">E-mail or username <input id="login" autocomplete="username"></label>
+ </div>
+ <div id="new" hidden>
+  <label for="email">E-mail <input id="email" type="email" autocomplete="email"></label>
+  <label for="username">Username <input id="username" autocomplete="username"></label>
+  <label for="name">Name others see <input id="name" autocomplete="nickname"></label>
+ </div>
+ <label for="pw">Password <input id="pw" type="password" autocomplete="current-password"></label>
+ <button id="go" class="btn">Sign in the headset</button>
+ <button type="button" class="link" id="swap" hidden>Create a new account</button>
+</form>
+<p id="msg" role="status"></p>
+</main>
+<script nonce="{{NONCE}}">
+const $=id=>document.getElementById(id),reg=document.querySelector('main').dataset.registration;
+let making=false;
+const say=(t,bad)=>{$('msg').textContent=t;$('msg').className=bad?'bad':''};
+const send=async b=>{const r=await fetch('/device',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({user_code:$('code').value,...b})});
+ const j=await r.json().catch(()=>({}));if(!r.ok)throw Error(j.error?j.error.message:'The server answered '+r.status);return j};
+const busy=async(f,go)=>{const b=f.querySelector('button');b.disabled=true;say('');try{await go()}catch(e){say(e.message,true)}b.disabled=false};
+$('step1').onsubmit=e=>{e.preventDefault();busy(e.target,async()=>{const j=await send({action:'look'});
+ $('dev').textContent=j.device;$('shown').textContent=$('code').value.toUpperCase();$('step1').hidden=true;$('step2').hidden=false;$('swap').hidden=reg==='closed';$('login').focus()})};
+$('swap').onclick=()=>{making=!making;$('old').hidden=making;$('new').hidden=!making;$('pw').autocomplete=making?'new-password':'current-password';
+ $('swap').textContent=making?'I already have an account':'Create a new account';$('go').textContent=making?'Create account and sign in':'Sign in the headset'};
+$('step2').onsubmit=e=>{e.preventDefault();busy(e.target,async()=>{
+ await send(making?{action:'approve',register:true,email:$('email').value,username:$('username').value,display_name:$('name').value,password:$('pw').value}
+  :{action:'approve',login:$('login').value,password:$('pw').value});
+ $('step2').hidden=true;say('Done. Your headset continues in a few seconds.')})};
+const q=new URLSearchParams(location.search).get('user_code');if(q){$('code').value=q}
+</script>
+</html>

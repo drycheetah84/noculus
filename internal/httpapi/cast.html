@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Headset cast</title>
+<style nonce="{{NONCE}}">
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:#101418;color:#e9ecef;font:16px system-ui,sans-serif}
+main{width:min(94vw,1200px);text-align:center}
+form{display:flex;gap:.5rem;justify-content:center}
+input,button{font:inherit;padding:.6rem .9rem;border-radius:.4rem;border:1px solid #495057;background:#1c2329;color:inherit}
+input{width:9rem;letter-spacing:.15em;text-align:center}
+button{background:#1864ab;border-color:#1864ab}
+video{width:100%;border-radius:.5rem;background:#000}
+[hidden]{display:none}
+</style>
+<main>
+<h1>Headset cast</h1>
+<form id="f"><input id="pin" aria-label="PIN" placeholder="PIN" autocomplete="off" required><button>Watch</button></form>
+<p id="msg" role="status"></p>
+<video id="v" playsinline autoplay controls hidden></video>
+</main>
+<script nonce="{{NONCE}}">
+const $=id=>document.getElementById(id),say=t=>$('msg').textContent=t;
+const api=async(p,b)=>{const r=await fetch(location.pathname+p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
+ const j=await r.json();if(!r.ok)throw Error(j.error?j.error.message:r.status);return j};
+$('f').onsubmit=async e=>{e.preventDefault();const pin=$('pin').value.trim().toUpperCase();
+ try{
+  let o;say('Waiting for the headset…');
+  for(let i=0;i<60;i++){o=await api('/offer',{pin});if(o.offer)break;await new Promise(r=>setTimeout(r,2000))}
+  if(!o.offer)throw Error('The headset is not casting.');
+  let sdp=o.offer,wrapped=null;
+  try{const j=JSON.parse(o.offer);if(j&&j.sdp){sdp=j.sdp;wrapped=j}}catch(_){}
+  const pc=new RTCPeerConnection(),v=$('v');
+  pc.ontrack=t=>{v.srcObject=t.streams[0]||new MediaStream([t.track]);v.hidden=false;$('f').hidden=true;say('')};
+  pc.onconnectionstatechange=()=>{if(pc.connectionState==='failed')say('The connection failed. You must be on the same network as the headset.')};
+  await pc.setRemoteDescription({type:'offer',sdp});
+  await pc.setLocalDescription(await pc.createAnswer());
+  await new Promise(r=>{if(pc.iceGatheringState==='complete')return r();const t=setTimeout(r,4000);pc.onicegatheringstatechange=()=>{if(pc.iceGatheringState==='complete'){clearTimeout(t);r()}}});
+  const a=pc.localDescription.sdp;
+  await api('/answer',{pin,handshake_id:o.handshake_id,answer:wrapped?JSON.stringify({...wrapped,type:'answer',sdp:a}):a});
+  say('Connecting…');
+ }catch(err){say(err.message)}};
+</script>
+</html>

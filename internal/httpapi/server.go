@@ -8,7 +8,10 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -33,18 +36,24 @@ type Server struct {
 	StartedAt time.Time
 	mux       *http.ServeMux
 
+	logins  auth.Limiter // password sign-ins by account and address
+	pins    auth.Limiter // PIN checks by user, cast PINs by link
+	codes   auth.Limiter // sign-in codes made and guessed, by address
+	uploads keyLock
+
 	reqTotal     atomic.Uint64
 	inflight     atomic.Int64
 	mu           sync.Mutex
 	routeCounts  map[string]uint64
 	statusCounts map[int]uint64
 	graphCounts  map[string]uint64
+	unknownPaths map[string]bool
 }
 
 func New(cfg config.Config, st *store.Store, ah *auth.Service, authority *pki.Authority, bl *blob.Store, g *graphapi.Service, log *slog.Logger) *Server {
 	s := &Server{
 		Cfg: cfg, Store: st, Auth: ah, PKI: authority, Blob: bl, Graph: g, Log: log, StartedAt: time.Now(),
-		routeCounts: map[string]uint64{}, statusCounts: map[int]uint64{}, graphCounts: map[string]uint64{},
+		routeCounts: map[string]uint64{}, statusCounts: map[int]uint64{}, graphCounts: map[string]uint64{}, unknownPaths: map[string]bool{},
 	}
 	s.routes()
 	return s
@@ -64,7 +73,7 @@ func (s *Server) routes() {
 	mux.HandleFunc("POST /ota_request", s.handleOTARequestChallenge)
 	mux.HandleFunc("POST /login_request", s.handleLoginRequestChallenge)
 	mux.HandleFunc("POST /register", s.handleDeviceRegister)
-	mux.HandleFunc("POST /login", s.handleDeviceLogin)
+	mux.HandleFunc("POST /login", s.handleLoginDispatch)
 	mux.HandleFunc("POST /remote_provisioning_registration_request", s.handleRemoteProvisioningChallengeRequest)
 	mux.HandleFunc("POST /remote_provisioning_register", s.handleRemoteProvisioningRegister)
 	// Server signing public key used for JWT packages (OTA patch anchor for
@@ -90,6 +99,11 @@ func (s *Server) routes() {
 	mux.HandleFunc("GET /api/v1/me", s.handleMe)
 	mux.HandleFunc("GET /api/v1/apps", s.handlePublicApps)
 
+	// Horizon account REST compatibility (graph.oculus.com)
+	s.authCompatRoutes(mux)
+
+	s.deviceServiceRoutes(mux)
+
 	// Content delivery
 	mux.HandleFunc("GET /binaries/download/{id}", s.handleBinaryDownload)
 	mux.HandleFunc("HEAD /binaries/download/{id}", s.handleBinaryDownload)
@@ -98,14 +112,24 @@ func (s *Server) routes() {
 	mux.HandleFunc("GET /backups/download/{id}", s.handleBackupDownload)
 	mux.HandleFunc("HEAD /backups/download/{id}", s.handleBackupDownload)
 
+	// OS updates (OSUpdater /firmware_ota_update + update_engine payload streaming)
+	mux.HandleFunc("GET /firmware_ota_update", s.handleFirmwareOTAUpdate)
+	mux.HandleFunc("GET /ota/payload/{id}", s.handleOTAPayload)
+	mux.HandleFunc("HEAD /ota/payload/{id}", s.handleOTAPayload)
+
 	// PKI distribution
 	mux.HandleFunc("GET /pki/root.pem", s.handleRootPEM)
 	mux.HandleFunc("GET /pki/intermediate.pem", s.handleIntermediatePEM)
 	mux.HandleFunc("GET /pki/crl", s.handleCRL)
 	mux.HandleFunc("GET /.well-known/meta-private/root.pem", s.handleRootPEM)
 
+	// Website
+	s.siteRoutes(mux)
+
 	// Admin API
 	s.adminRoutes(mux)
+	s.adminSDKRoutes(mux)
+	s.adminOpsRoutes(mux)
 
 	// Health / metrics
 	mux.HandleFunc("GET /healthz", s.handleHealth)
@@ -114,7 +138,7 @@ func (s *Server) routes() {
 }
 
 func (s *Server) Handler() http.Handler {
-	return s.middleware(s.mux)
+	return normalize(s.middleware(s.mux))
 }
 
 type statusWriter struct {
@@ -149,10 +173,24 @@ func requestID() string {
 
 func (s *Server) middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Behind a proxy on this machine every visitor has the same address,
+		// and the limits on password guesses would hit all of them at once.
+		if h := s.Cfg.ClientIPHeader; h != "" {
+			if peer := net.ParseIP(clientIP(r)); peer != nil && peer.IsLoopback() {
+				if ip := net.ParseIP(strings.TrimSpace(r.Header.Get(h))); ip != nil {
+					r.RemoteAddr = net.JoinHostPort(ip.String(), "0")
+				}
+			}
+		}
 		ctx := r.Context()
-		ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+		limit := 5 * time.Minute
+		if longTransfer(r.URL.Path) {
+			limit = longTimeout
+		}
+		ctx, cancel := context.WithTimeout(ctx, limit)
 		defer cancel()
 		r = r.WithContext(ctx)
+		r = s.tidyPath(r)
 		rid := r.Header.Get("X-Request-Id")
 		if rid == "" {
 			rid = requestID()
@@ -177,28 +215,48 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 				}
 			}
 			dur := time.Since(start)
-			s.recordRequest(r.URL.Path, sw.status)
-			s.Log.Info("http_request", "request_id", rid, "method", r.Method, "path", r.URL.Path, "status", sw.status, "duration_ms", dur.Milliseconds(), "bytes_out", "-")
+			s.recordRequest(r.Method, r.URL.Path, sw.status)
+			s.Log.Info("http_request", "request_id", rid, "method", r.Method, "path", r.URL.Path, "status", sw.status, "duration_ms", dur.Milliseconds(),
+				"op", sw.Header().Get("X-Private-GraphQL-Operation"), "agent", clip(r.UserAgent(), 60))
 		}()
 		next.ServeHTTP(sw, r)
 	})
 }
 
-func (s *Server) recordRequest(path string, status int) {
-	route := path
-	if strings.HasPrefix(route, "/binaries/download/") {
-		route = "/binaries/download/{id}"
-	} else if strings.HasPrefix(route, "/assets/download/") {
-		route = "/assets/download/{sha}"
-	} else if strings.HasPrefix(route, "/backups/download/") {
-		route = "/backups/download/{id}"
-	} else if strings.HasPrefix(route, "/admin/v1/users/") {
-		route = "/admin/v1/users/{...}"
-	} else if strings.HasPrefix(route, "/admin/v1/apps/") {
-		route = "/admin/v1/apps/{...}"
+var graphVersion = regexp.MustCompile(`^/v\d+(\.\d+)?/`)
+
+// tidyPath accepts what Meta's servers accept: some system apps write
+// "//graphql", and some put a version before the path. Redirecting them, as
+// the router would, makes them lose the body of a POST.
+func (s *Server) tidyPath(r *http.Request) *http.Request {
+	p := r.URL.Path
+	for strings.Contains(p, "//") {
+		p = strings.ReplaceAll(p, "//", "/")
+	}
+	if v := graphVersion.FindString(p); v != "" {
+		if _, pattern := s.mux.Handler(&http.Request{Method: r.Method, URL: &url.URL{Path: p}, Host: "x"}); pattern == "/" {
+			p = p[len(v)-1:]
+		}
+	}
+	if p == r.URL.Path {
+		return r
+	}
+	c := r.Clone(r.Context())
+	c.URL.Path, c.URL.RawPath = p, ""
+	return c
+}
+
+func (s *Server) recordRequest(method, path string, status int) {
+	// Label with the matched pattern: raw paths contain ids and would make the
+	// table grow without bound.
+	if _, pattern := s.mux.Handler(&http.Request{Method: method, URL: &url.URL{Path: path}, Host: "x"}); pattern != "" {
+		if _, p, ok := strings.Cut(pattern, " "); ok {
+			pattern = p
+		}
+		path = pattern
 	}
 	s.mu.Lock()
-	s.routeCounts[route]++
+	s.routeCounts[path]++
 	s.statusCounts[status]++
 	s.mu.Unlock()
 }

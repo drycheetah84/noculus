@@ -2,12 +2,17 @@ package httpapi
 
 import (
 	"crypto"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -38,10 +43,29 @@ func randomToken(n int) string {
 	return hex.EncodeToString(b)
 }
 
+// headsetModel is the code name of the headset that sends a request, or "" if
+// its app doesn't say.
+func headsetModel(r *http.Request) string {
+	switch ua := r.UserAgent(); {
+	case strings.Contains(ua, "Quest 2") || strings.Contains(ua, "hollywood"):
+		return "hollywood"
+	case strings.Contains(ua, "Quest 3 ") || strings.Contains(ua, "eureka"):
+		return "eureka"
+	}
+	return ""
+}
+
 func (s *Server) issueChallenge(r *http.Request, fingerprint, serial string) (string, error) {
+	model := headsetModel(r)
+	if devs, err := s.Store.ListDevicesBySerial(r.Context(), serial, 1); model == "" && err == nil && len(devs) > 0 {
+		model = devs[0].Model
+	}
+	if model == "" {
+		model = "eureka"
+	}
 	challengeBody := map[string]any{
 		"device_id":   serial,
-		"device_type": "eureka",
+		"device_type": model,
 		"nonce":       randomToken(16),
 		"use_domain":  true,
 	}
@@ -56,12 +80,16 @@ func (s *Server) issueChallenge(r *http.Request, fingerprint, serial string) (st
 	return challenge, nil
 }
 
+func certPEM(c *x509.Certificate) string {
+	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c.Raw}))
+}
+
 func (s *Server) handleOTARequestChallenge(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		AccessToken         string `json:"access_token"`
-		DeviceAccessToken   string `json:"device_access_token"`
-		TargetDeviceSerial  string `json:"target_device_serial"`
-		OTAProtocolVersion  int    `json:"ota_protocol_version"`
+		AccessToken        string `json:"access_token"`
+		DeviceAccessToken  string `json:"device_access_token"`
+		TargetDeviceSerial string `json:"target_device_serial"`
+		OTAProtocolVersion int    `json:"ota_protocol_version"`
 	}
 	if err := decodeJSONBody(r, &req, 1<<20); err != nil {
 		writeAPIError(w, http.StatusBadRequest, "bad request: "+err.Error(), "OAuthException", 400)
@@ -101,7 +129,7 @@ func (s *Server) handleLoginRequestChallenge(w http.ResponseWriter, r *http.Requ
 		writeAPIError(w, http.StatusBadRequest, "missing device_certificate", "OAuthException", 400)
 		return
 	}
-	cert, err := pki.ParseCertificatePEM([]byte(req.DeviceCertificate))
+	cert, err := pki.ParseCertificateLoose(req.DeviceCertificate)
 	if err != nil {
 		writeAPIError(w, http.StatusBadRequest, "invalid device_certificate", "OAuthException", 400)
 		return
@@ -136,6 +164,12 @@ func (s *Server) handleDeviceRegister(w http.ResponseWriter, r *http.Request) {
 	var lastErr error
 	for _, pemStr := range req.DeviceCertificates {
 		certs, err := pki.ParseCertificatesPEM([]byte(pemStr))
+		if err != nil { // the headset sends base64 without the PEM lines
+			var one *x509.Certificate
+			if one, err = pki.ParseCertificateLoose(pemStr); err == nil {
+				certs = []*x509.Certificate{one}
+			}
+		}
 		if err != nil {
 			lastErr = err
 			continue
@@ -159,9 +193,9 @@ func (s *Server) handleDeviceRegister(w http.ResponseWriter, r *http.Request) {
 			deviceID = dev.ID
 			rec := store.DeviceCertificate{
 				DeviceID: deviceID, FingerprintSHA256: fp, Subject: leaf.Subject.CommonName, SerialHex: pki.SerialHex(leaf),
-				CertPEM: pemStr, CAFingerprint: pki.FingerprintSHA256(s.PKI.InterCert), ExpiresAt: leaf.NotAfter,
+				CertPEM: certPEM(leaf), CAFingerprint: pki.FingerprintSHA256(s.PKI.InterCert), ExpiresAt: leaf.NotAfter,
 			}
-			if err := s.Store.AddDeviceCertificate(r.Context(), rec); err != nil && !strings.Contains(err.Error(), "duplicate key") {
+			if err := s.Store.AddDeviceCertificate(r.Context(), rec); err != nil && !store.IsDuplicate(err) {
 				lastErr = err
 				continue
 			}
@@ -187,11 +221,16 @@ func (s *Server) handleDeviceRegister(w http.ResponseWriter, r *http.Request) {
 func (s *Server) findOrCreateDeviceForCert(r *http.Request, serial, fp string) (store.Device, error) {
 	// Reuse an existing device if a certificate for the same serial was previously registered.
 	devs, err := s.Store.ListDevicesBySerial(r.Context(), serial, 1)
+	model := headsetModel(r)
 	if err == nil && len(devs) > 0 {
-		return devs[0], nil
+		if model != "" && model != devs[0].Model { // a phone registered it without knowing
+			devs[0].Model = model
+			err = s.Store.SetDeviceModel(r.Context(), devs[0].ID, model)
+		}
+		return devs[0], err
 	}
 	meta, _ := json.Marshal(map[string]any{"first_cert_fingerprint": fp})
-	return s.Store.CreateDevice(r.Context(), "eureka", serial, "", meta)
+	return s.Store.CreateDevice(r.Context(), model, serial, "", meta)
 }
 
 func (s *Server) handleDeviceLogin(w http.ResponseWriter, r *http.Request) {
@@ -212,9 +251,15 @@ func (s *Server) handleDeviceLogin(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, "challenge, device_certificate and signed_challenge are required", "OAuthException", 400)
 		return
 	}
-	cert, err := pki.ParseCertificatePEM([]byte(req.DeviceCertificate))
+	cert, err := pki.ParseCertificateLoose(req.DeviceCertificate)
 	if err != nil {
 		writeAPIError(w, http.StatusBadRequest, "invalid device_certificate", "OAuthException", 400)
+		return
+	}
+	// The headset is whoever its certificate names, so it must come from this
+	// server. A certificate from Meta's factory proves nothing here.
+	if _, err := s.PKI.VerifyChains([]*x509.Certificate{cert}); err != nil {
+		writeAPIError(w, http.StatusUnauthorized, "device_certificate was not issued by this server", "OAuthException", 190)
 		return
 	}
 	fp := pki.FingerprintSHA256(cert)
@@ -232,7 +277,11 @@ func (s *Server) handleDeviceLogin(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, "signed_challenge is not valid base64", "OAuthException", 400)
 		return
 	}
-	if err := pki.VerifyChallengeSignature(cert, req.Challenge, sig, crypto.SHA256); err != nil {
+	// Every challenge says use_domain, which makes the headset sign an HMAC of
+	// it (DeviceCert.hmacMessageByDomain) instead of the challenge itself.
+	mac := hmac.New(sha256.New, []byte("DEVICE_AUTH"))
+	mac.Write([]byte(req.Challenge))
+	if err := pki.VerifyChallengeSignature(cert, string(mac.Sum(nil)), sig, crypto.SHA256); err != nil {
 		writeAPIError(w, http.StatusUnauthorized, "challenge signature verification failed", "OAuthException", 190)
 		return
 	}
@@ -242,16 +291,12 @@ func (s *Server) handleDeviceLogin(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	// Resolve device: certificate fingerprint → existing_device_ent_id → new registration.
+	// Resolve device: certificate fingerprint → serial number in the certificate.
+	// existing_device_ent_id is only what the caller says and is ignored.
 	var dev store.Device
 	found := false
 	if rec, err := s.Store.CertificateByFingerprint(r.Context(), fp); err == nil {
 		if d, err := s.Store.DeviceByID(r.Context(), rec.DeviceID); err == nil {
-			dev, found = d, true
-		}
-	}
-	if !found && req.ExistingDeviceEntID != "" && req.ExistingDeviceEntID != "0" {
-		if d, err := s.Store.DeviceByEntID(r.Context(), req.ExistingDeviceEntID); err == nil {
 			dev, found = d, true
 		}
 	}
@@ -266,9 +311,9 @@ func (s *Server) handleDeviceLogin(w http.ResponseWriter, r *http.Request) {
 	if _, err := s.Store.CertificateByFingerprint(r.Context(), fp); errors.Is(err, store.ErrNotFound) {
 		rec := store.DeviceCertificate{
 			DeviceID: dev.ID, FingerprintSHA256: fp, Subject: cert.Subject.CommonName, SerialHex: pki.SerialHex(cert),
-			CertPEM: req.DeviceCertificate, CAFingerprint: pki.FingerprintSHA256(s.PKI.InterCert), ExpiresAt: cert.NotAfter,
+			CertPEM: certPEM(cert), CAFingerprint: pki.FingerprintSHA256(s.PKI.InterCert), ExpiresAt: cert.NotAfter,
 		}
-		if err := s.Store.AddDeviceCertificate(r.Context(), rec); err != nil && !strings.Contains(err.Error(), "duplicate key") {
+		if err := s.Store.AddDeviceCertificate(r.Context(), rec); err != nil && !store.IsDuplicate(err) {
 			s.Log.Error("add login cert failed", "err", err)
 		}
 	}
@@ -277,10 +322,11 @@ func (s *Server) handleDeviceLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = s.Store.TouchDevice(r.Context(), dev.ID)
 
-	// If the login carries a user-bound access token, bind this device to that user.
+	// If the login carries a user's access token, the headset is that user's
+	// unless it already belongs to somebody.
 	if req.AccessToken != "" {
-		if p, err := s.Auth.Resolve(r.Context(), req.AccessToken); err == nil && p.User != nil {
-			_ = s.Store.BindDeviceUser(r.Context(), dev.ID, p.User.ID)
+		if p, err := s.Auth.Resolve(r.Context(), req.AccessToken); err == nil && p.User != nil && !p.Delegated() {
+			_, _ = s.Store.ClaimDevice(r.Context(), dev.ID, p.User.ID)
 		}
 	}
 
@@ -297,6 +343,20 @@ func (s *Server) handleDeviceLogin(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// handlePing answers connectivity checks. With a token it also tells the
+// headset whether that token is still good.
+// appOnlyToken is what system apps send while nobody is signed in: an app's id
+// without a session, "OC|1645408385501963|".
+var appOnlyToken = regexp.MustCompile(`^OC\|\d+\|$`)
+
+// handlePing tells the headset that its server can be reached. CompanionServer
+// (WifiModule.tryConnectToInternet) takes any answer but 200 for no internet.
 func (s *Server) handlePing(w http.ResponseWriter, r *http.Request) {
+	if t := s.requestToken(r); t != "" && !appOnlyToken.MatchString(t) {
+		if _, err := s.principalFromRequest(r); err != nil {
+			writeAPIError(w, http.StatusUnauthorized, "invalid access token", "OAuthException", 190)
+			return
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"success": true})
 }
