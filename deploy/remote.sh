@@ -28,7 +28,7 @@ fi
 
 # Names that stand in for Meta's inside patched system apps: each has the length
 # of the one it replaces and sorts next to it.
-hosts='graph.oculus.com=gro.fluxless.net,graph.facebook.com=grafb.fluxless.net,meta.graph.meta.com=metagr.fluxless.net,realitylabs-graph.oculus.com=realitylabs-noc.fluxless.net,graph-fallback.oculus.com=graph-fallbk.fluxless.net'
+hosts='graph.oculus.com=gro.fluxless.net,graph.facebook.com=grafb.fluxless.net,meta.graph.meta.com=metagr.fluxless.net,realitylabs-graph.oculus.com=realitylabs-noc.fluxless.net,graph-fallback.oculus.com=graph-fallbk.fluxless.net,graph.facebook-hardware.com=graph-hardware.fluxless.net'
 sed -i '/^META_PATCH_HOSTS=/d' .env
 echo "META_PATCH_HOSTS=$hosts" >> .env
 sed -i '/^META_REGISTRATION_CODE=/d' .env # sign-up is open now

@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"net/http"
 	"regexp"
@@ -60,6 +61,10 @@ func (s *Server) issueChallenge(r *http.Request, fingerprint, serial string) (st
 	return challenge, nil
 }
 
+func certPEM(c *x509.Certificate) string {
+	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c.Raw}))
+}
+
 func (s *Server) handleOTARequestChallenge(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		AccessToken        string `json:"access_token"`
@@ -105,7 +110,7 @@ func (s *Server) handleLoginRequestChallenge(w http.ResponseWriter, r *http.Requ
 		writeAPIError(w, http.StatusBadRequest, "missing device_certificate", "OAuthException", 400)
 		return
 	}
-	cert, err := pki.ParseCertificatePEM([]byte(req.DeviceCertificate))
+	cert, err := pki.ParseCertificateLoose(req.DeviceCertificate)
 	if err != nil {
 		writeAPIError(w, http.StatusBadRequest, "invalid device_certificate", "OAuthException", 400)
 		return
@@ -140,6 +145,12 @@ func (s *Server) handleDeviceRegister(w http.ResponseWriter, r *http.Request) {
 	var lastErr error
 	for _, pemStr := range req.DeviceCertificates {
 		certs, err := pki.ParseCertificatesPEM([]byte(pemStr))
+		if err != nil { // the headset sends base64 without the PEM lines
+			var one *x509.Certificate
+			if one, err = pki.ParseCertificateLoose(pemStr); err == nil {
+				certs = []*x509.Certificate{one}
+			}
+		}
 		if err != nil {
 			lastErr = err
 			continue
@@ -163,7 +174,7 @@ func (s *Server) handleDeviceRegister(w http.ResponseWriter, r *http.Request) {
 			deviceID = dev.ID
 			rec := store.DeviceCertificate{
 				DeviceID: deviceID, FingerprintSHA256: fp, Subject: leaf.Subject.CommonName, SerialHex: pki.SerialHex(leaf),
-				CertPEM: pemStr, CAFingerprint: pki.FingerprintSHA256(s.PKI.InterCert), ExpiresAt: leaf.NotAfter,
+				CertPEM: certPEM(leaf), CAFingerprint: pki.FingerprintSHA256(s.PKI.InterCert), ExpiresAt: leaf.NotAfter,
 			}
 			if err := s.Store.AddDeviceCertificate(r.Context(), rec); err != nil && !store.IsDuplicate(err) {
 				lastErr = err
@@ -216,7 +227,7 @@ func (s *Server) handleDeviceLogin(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, "challenge, device_certificate and signed_challenge are required", "OAuthException", 400)
 		return
 	}
-	cert, err := pki.ParseCertificatePEM([]byte(req.DeviceCertificate))
+	cert, err := pki.ParseCertificateLoose(req.DeviceCertificate)
 	if err != nil {
 		writeAPIError(w, http.StatusBadRequest, "invalid device_certificate", "OAuthException", 400)
 		return
@@ -276,7 +287,7 @@ func (s *Server) handleDeviceLogin(w http.ResponseWriter, r *http.Request) {
 	if _, err := s.Store.CertificateByFingerprint(r.Context(), fp); errors.Is(err, store.ErrNotFound) {
 		rec := store.DeviceCertificate{
 			DeviceID: dev.ID, FingerprintSHA256: fp, Subject: cert.Subject.CommonName, SerialHex: pki.SerialHex(cert),
-			CertPEM: req.DeviceCertificate, CAFingerprint: pki.FingerprintSHA256(s.PKI.InterCert), ExpiresAt: cert.NotAfter,
+			CertPEM: certPEM(cert), CAFingerprint: pki.FingerprintSHA256(s.PKI.InterCert), ExpiresAt: cert.NotAfter,
 		}
 		if err := s.Store.AddDeviceCertificate(r.Context(), rec); err != nil && !store.IsDuplicate(err) {
 			s.Log.Error("add login cert failed", "err", err)

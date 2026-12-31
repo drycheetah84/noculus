@@ -34,6 +34,7 @@ Known limits:
 
 - Changed apps start slower until Android compiles them again, because their precompiled code no longer fits.
 - The bundle in `Integrity` stays as it is: it doesn't fit after compressing. That app's own screens still ask Meta.
+- Images made before 31 December 2026 leave `graph.facebook-hardware.com` alone, so the headset can't sign itself in (`DeviceAuthServer`) and nothing installs. Make and flash them again.
 - MQTT and gateway addresses for live updates still point to Meta.
 - Tried with builds 53145330037100520, 53145330044500520 and 52641960034500520. 2024 builds such as 50105190000000510 are refused.
 - Newer versions of system apps in `/data` win over the ones in the image; `FLASH.txt` says how to remove them.

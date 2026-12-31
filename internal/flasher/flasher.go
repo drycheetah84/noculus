@@ -294,7 +294,7 @@ var patched = strings.Fields(`com.facebook.spatial_persistence_service com.faceb
 	com.oculus.identitymanagement.service com.oculus.integrity com.oculus.metacam com.oculus.nux.ota com.oculus.ocms com.oculus.oemconfig
 	com.oculus.os.cm com.oculus.panelapp.library com.oculus.panelapp.settings com.oculus.q4bservice com.oculus.quickpromotionservice
 	com.oculus.socialplatform com.oculus.store com.oculus.systemutilities com.oculus.systemux com.oculus.updater com.oculus.userserver2
-	com.oculus.vrshell horizon.platform.providers`)
+	com.oculus.vrshell com.oculus.websafety horizon.platform.providers`)
 
 // Overridden lists the patched apps that an older update from Meta hides.
 func (f *Flasher) Overridden(h Headset) (out []string, err error) {

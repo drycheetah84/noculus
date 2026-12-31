@@ -355,6 +355,14 @@ func TestProvisioningAndHeadsetLogin(t *testing.T) {
 
 	login := func(certPEM, token, entID string) reply {
 		t.Helper()
+		// The headset sends base64 in lines of 76, without BEGIN and END.
+		blk, _ := pem.Decode([]byte(certPEM))
+		text := base64.StdEncoding.EncodeToString(blk.Bytes)
+		certPEM = ""
+		for ; len(text) > 76; text = text[76:] {
+			certPEM += text[:76] + "\n"
+		}
+		certPEM += text + "\n"
 		ch := w.call("POST", "/login_request", "", map[string]any{"device_certificate": certPEM}).str("challenge")
 		mac := hmac.New(sha256.New, []byte("DEVICE_AUTH")) // as the headset signs it
 		mac.Write([]byte(ch))
