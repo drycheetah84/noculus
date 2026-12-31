@@ -214,7 +214,8 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 			}
 			dur := time.Since(start)
 			s.recordRequest(r.Method, r.URL.Path, sw.status)
-			s.Log.Info("http_request", "request_id", rid, "method", r.Method, "path", r.URL.Path, "status", sw.status, "duration_ms", dur.Milliseconds(), "bytes_out", "-")
+			s.Log.Info("http_request", "request_id", rid, "method", r.Method, "path", r.URL.Path, "status", sw.status, "duration_ms", dur.Milliseconds(),
+				"op", sw.Header().Get("X-Private-GraphQL-Operation"), "agent", clip(r.UserAgent(), 60))
 		}()
 		next.ServeHTTP(sw, r)
 	})
