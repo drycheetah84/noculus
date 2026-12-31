@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"mime"
 	"net"
@@ -95,7 +96,7 @@ type chatNotes struct {
 
 // outline notes what a stranger's request looks like, without what is in it, for
 // the bridge that met a headset last.
-func (n *chatNotes) outline(r *http.Request) {
+func (n *chatNotes) outline(r *http.Request, size int) {
 	n.mu.Lock()
 	var ip string
 	var at time.Time
@@ -116,7 +117,7 @@ func (n *chatNotes) outline(r *http.Request) {
 		}
 		c.Header[k] = vs
 	}
-	n.addFor(ip, c, "", []byte(strconv.Itoa(len(r.URL.RawQuery))+" characters of query"))
+	n.addFor(ip, c, "", []byte(fmt.Sprintf("%d characters of query, %d bytes", len(r.URL.RawQuery), size)))
 }
 
 type meeting struct {
@@ -126,14 +127,8 @@ type meeting struct {
 
 // friend returns the address that such a user's headset has on the site. The
 // gateway may see another address than the site: IPv4 for one, IPv6 for the other.
-func (n *chatNotes) friend(s *Server, r *http.Request) string {
-	n.mu.Lock()
-	known := len(n.met) > 0
-	n.mu.Unlock()
-	if !known {
-		return ""
-	}
-	texts := []string{r.URL.RawQuery}
+func (n *chatNotes) friend(s *Server, r *http.Request, body []byte) string {
+	texts := []string{r.URL.RawQuery, string(body)}
 	for _, v := range r.Header {
 		texts = append(texts, v...)
 	}
@@ -152,6 +147,12 @@ func (n *chatNotes) friend(s *Server, r *http.Request) string {
 }
 
 var tokenRE = regexp.MustCompile(`omu_[A-Za-z0-9_-]+`)
+
+func (n *chatNotes) anybody() bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return len(n.met) > 0
+}
 
 func (n *chatNotes) meet(user, ip string) {
 	n.mu.Lock()
