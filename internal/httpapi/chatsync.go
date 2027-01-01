@@ -9,7 +9,6 @@ import (
 	"net"
 	"net/http"
 	"regexp"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -93,32 +92,6 @@ type chatNotes struct {
 	met  map[string]meeting // users whose headset is in a bridge's network
 }
 
-// outline notes what a stranger's request looks like, without what is in it, for
-// the bridge that met a headset last.
-func (n *chatNotes) outline(r *http.Request, body []byte) {
-	n.mu.Lock()
-	var ip string
-	var at time.Time
-	for _, m := range n.met {
-		if m.at.After(at) && time.Since(m.at) < time.Hour {
-			ip, at = m.ip, m.at
-		}
-	}
-	n.mu.Unlock()
-	if ip == "" {
-		return
-	}
-	c := r.Clone(r.Context())
-	c.URL.RawQuery = ""
-	for k, vs := range c.Header {
-		for i, v := range vs {
-			vs[i] = strconv.Itoa(len(v)) + " characters: " + v[:min(len(v), 5)] + "..."
-		}
-		c.Header[k] = vs
-	}
-	n.addFor(ip, c, "", body /* TODO: only while the protocol is unknown */)
-}
-
 type meeting struct {
 	ip string
 	at time.Time
@@ -146,12 +119,6 @@ func (n *chatNotes) friend(s *Server, r *http.Request, body []byte) string {
 }
 
 var tokenRE = regexp.MustCompile(`omu_[A-Za-z0-9_-]+`)
-
-func (n *chatNotes) anybody() bool {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	return len(n.met) > 0
-}
 
 func (n *chatNotes) meet(user, ip string) {
 	n.mu.Lock()

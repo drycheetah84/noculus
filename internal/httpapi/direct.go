@@ -64,6 +64,8 @@ func (s *Server) gatewayServer(t *tls.Config) *http.Server {
 		TLSConfig:         t,
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
+		// A headset that fell asleep or lost its network doesn't say goodbye.
+		HTTP2: &http.HTTP2Config{SendPingTimeout: 45 * time.Second, PingTimeout: 20 * time.Second},
 		MaxHeaderBytes:    64 << 10,
 		ErrorLog:          log.New(io.Discard, "", 0), // scanners fail all day
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

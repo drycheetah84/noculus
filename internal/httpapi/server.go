@@ -42,6 +42,7 @@ type Server struct {
 	uploads   keyLock
 	bridges   bridges
 	chatNotes chatNotes
+	live      liveHub
 
 	reqTotal     atomic.Uint64
 	inflight     atomic.Int64

@@ -282,3 +282,31 @@ func (s timeScanner) Scan(src any) error {
 	}
 	return s.set(&t)
 }
+
+// Watch calls changed soon after anything in the database has changed, until
+// ctx ends. It looks at most once per pause.
+func (d *DB) Watch(ctx context.Context, pause time.Duration, changed func()) error {
+	// The number only grows for changes that other connections make.
+	c, err := d.db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = c.Close() }()
+	tick := time.NewTicker(pause)
+	defer tick.Stop()
+	for last := int64(-1); ; {
+		var n int64
+		if err := c.QueryRowContext(ctx, `PRAGMA data_version`).Scan(&n); err != nil {
+			return err
+		}
+		if last >= 0 && n != last {
+			changed()
+		}
+		last = n
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-tick.C:
+		}
+	}
+}

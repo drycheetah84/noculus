@@ -34,7 +34,8 @@ echo "META_PATCH_HOSTS=$hosts" >> .env
 # Metacam puts "rupload." and "facebook.com" together itself.
 # The chat's uploads come in chunks and also announce their length, which
 # Cloudflare refuses.
-echo 'META_PATCH_STRINGS=Metacam:facebook.com=fluxless.net,SocialPlatform:Content-Length=X-Content-Size' >> .env
+# Presence only signs in to names on its list, and has no use for this one.
+echo 'META_PATCH_STRINGS=Metacam:facebook.com=fluxless.net,SocialPlatform:Content-Length=X-Content-Size,PresenceService:whatsapp.net=fluxless.net' >> .env
 # Only for headsets flashed with --presence.
 echo 'META_PATCH_BUNDLES=com.meta.quest:gateway.facebook.com=gw.fluxless.net:8443' >> .env
 # Its live connection doesn't pass through Cloudflare, so this name points at
