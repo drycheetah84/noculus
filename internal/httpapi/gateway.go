@@ -8,6 +8,8 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"path"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -43,13 +45,17 @@ func (s *Server) gatewayRoutes(mux *http.ServeMux) {
 	}
 }
 
+// One connection serves one purpose. Questions come to "streamcontroller", and
+// what sets up calls goes to "rpsignaling", which nothing answers yet.
+var serviceRE = regexp.MustCompile(`^(/ws)?/[a-z_]{3,40}$`)
+
 func (s *Server) handleGateway(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.URL.Path == "/readyz":
 		s.handleReady(w, r)
 	case r.Method == http.MethodHead && r.URL.Path == "/":
 		// the service only sends its requests once this works
-	case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/streamcontroller"):
+	case r.Method == http.MethodPost && serviceRE.MatchString(r.URL.Path):
 		s.handleLive(w, r)
 	default:
 		http.NotFound(w, r)
@@ -116,6 +122,7 @@ func (h *liveHub) leave(user string) {
 
 type liveConn struct {
 	s      *Server
+	calls  bool // not for questions; its data has another form
 	token  string
 	stop   context.CancelFunc
 	noted  func([]byte)
@@ -163,7 +170,8 @@ func (s *Server) handleLive(w http.ResponseWriter, r *http.Request) {
 	}
 	defer s.live.leave(who)
 	ctx, stop := context.WithCancel(r.Context())
-	c := &liveConn{s: s, token: token, stop: stop, w: w, out: http.NewResponseController(w), streams: map[uint16]*liveStream{}, noted: func([]byte) {}}
+	service := path.Base(r.URL.Path)
+	c := &liveConn{s: s, calls: service != "streamcontroller", token: token, stop: stop, w: w, out: http.NewResponseController(w), streams: map[uint16]*liveStream{}, noted: func([]byte) {}}
 	defer func() {
 		stop()
 		c.work.Wait() // nobody may use w after this
@@ -178,7 +186,7 @@ func (s *Server) handleLive(w http.ResponseWriter, r *http.Request) {
 	if c.out.Flush() != nil {
 		return
 	}
-	s.Log.Info("live connection", "user", who, "kind", p.Kind)
+	s.Log.Info("live connection", "user", who, "kind", p.Kind, "service", service)
 	// A read doesn't end by itself when sending has failed.
 	c.work.Go(func() {
 		<-ctx.Done()
@@ -251,6 +259,9 @@ func (c *liveConn) take(ctx context.Context, f dgw.Frame) {
 func (c *liveConn) open(ctx context.Context, f dgw.Frame) {
 	var about map[string]string
 	code := "200"
+	if c.calls {
+		c.noted(f.Body)
+	}
 	c.mu.Lock()
 	old := c.streams[f.Stream]
 	if err := json.Unmarshal(f.Body, &about); err != nil {
@@ -270,6 +281,11 @@ func (c *liveConn) open(ctx context.Context, f dgw.Frame) {
 }
 
 func (c *liveConn) message(st *liveStream, body []byte) {
+	if c.calls {
+		c.s.Log.Info("live data for calls", "size", len(body))
+		c.noted(body)
+		return
+	}
 	m, err := dgw.Parse(body)
 	if err != nil {
 		c.s.Log.Info("live message in an unknown form", "method", st.method, "size", len(body))

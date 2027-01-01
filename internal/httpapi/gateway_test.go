@@ -88,7 +88,7 @@ func TestGateway(t *testing.T) {
 	w := newWorld(t)
 	w.s.Cfg.PatchBundles = "com.meta.quest:gateway.facebook.com=gw.example.test:8443"
 	s := New(w.s.Cfg, w.s.Store, w.s.Auth, nil, w.s.Blob, w.s.Graph, w.s.Log)
-	for path, want := range map[string]int{"HEAD /": 200, "GET /readyz": 200, "GET /": 404, "POST /graphql": 404} {
+	for path, want := range map[string]int{"HEAD /": 200, "GET /readyz": 200, "GET /": 404, "POST /graphql/x": 404, "POST /rpsignaling": 401} {
 		method, p, _ := strings.Cut(path, " ")
 		rec := httptest.NewRecorder()
 		s.Handler().ServeHTTP(rec, httptest.NewRequest(method, "https://gw.example.test"+p, nil))
