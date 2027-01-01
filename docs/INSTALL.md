@@ -88,7 +88,7 @@ When we add another address, headsets have to be installed again to use it. Down
 | The headset doesn't start | Hold power and volume down until the bootloader shows, connect it, run `noculus-patcher restore` in the same folder |
 | The Store loads forever | Meta's newer Store hides the changed one: `adb shell pm uninstall com.oculus.store`, then `adb reboot` |
 | "Your server can't be reached" in the phone app | Check that the headset's Wi-Fi has internet, then start `flash` again with a fresh download of the tool |
-| Chats stay empty | Meta's chat screen doesn't work yet. Open [noculus.fluxless.net/chats](https://noculus.fluxless.net/chats) in the headset's browser |
+| Chats stay empty | Flash again with a fresh download of the tool. New messages can take up to a minute to show up. [noculus.fluxless.net/chats](https://noculus.fluxless.net/chats) in the headset's browser also works |
 
 ## Experimental: `-presence`
 
