@@ -1,4 +1,5 @@
 // People, parties, messages and notifications.
+import {calling, startCall} from './call.js';
 import {h, api, me, go, reload, toast, act, form, day, time, ago, plural, icon, line, avatar, field, dialog, ask, empty} from './core.js';
 
 const to = p => '/people/' + encodeURIComponent(p.username);
@@ -113,7 +114,7 @@ function thread(id, chat, face) {
   const poll = async () => {
     if (asking) return;
     asking = true;
-    try { add((await api('GET', '/web/chats/' + id + '?after=' + last)).messages); } catch { }
+    try { const r = await api('GET', '/web/chats/' + id + '?after=' + last); add(r.messages); ring(r); } catch { }
     asking = false;
   };
   const timer = setInterval(() => { if (!log.isConnected) clearInterval(timer); else if (!document.hidden) poll(); }, 3000);
@@ -122,14 +123,25 @@ function thread(id, chat, face) {
     text.value = ''; grow();
     try { await api('POST', '/web/chats/' + id, {text: t}); await poll(); log.scrollTop = log.scrollHeight; } catch (e) { text.value = t; toast(e.message); }
   };
+  // Who is in the call, and the way in.
+  const join = h('button.btn.small.quiet', {onclick: act(async () => { await startCall(id, chat.name, chat.people); ring(chat); })}, 'Call'), there = h('p.incall', {role: 'status', hidden: true});
+  const ring = r => {
+    chat.in_call = r.in_call || [];
+    const on = calling(id), n = chat.in_call;
+    join.hidden = on || !r.calls || chat.closed; join.textContent = n.length ? 'Join call' : 'Call'; join.classList.toggle('quiet', !n.length);
+    there.hidden = on || !n.length; there.textContent = n.length ? (n.length > 2 ? n[0] + ' and ' + (n.length - 1) + ' others are' : n.join(' and ') + (n.length > 1 ? ' are' : ' is')) + ' in a call' : '';
+  };
+  const ended = () => log.isConnected ? poll() : document.removeEventListener('callend', ended);
+  document.addEventListener('callend', ended);
+  ring(chat);
   const grow = () => { text.style.height = 'auto'; text.style.height = Math.min(text.scrollHeight + 2, 160) + 'px'; };
   text.oninput = grow;
   text.onkeydown = ev => { if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); say(); } };
   queueMicrotask(() => requestAnimationFrame(() => { add(chat.messages); log.scrollTop = log.scrollHeight; }));
   const other = chat.direct && chat.people.find(p => p.you !== 'self');
   return h('section.thread', h('div.top', h('a.round.backlink', {href: '/chats', 'aria-label': 'All messages'}, line('back')), face(chat), h('h2', other ? h('a', {href: to(other)}, chat.name) : chat.name),
-      !chat.direct && [h('button.link', {onclick: () => dialog('In this group', h('ul.persons', chat.people.map(p => person(p))))}, plural(chat.people.length, 'person', 'people')), h('button.link', {onclick: () => ask('Leave ' + chat.name + '?', 'Somebody in the group has to add you again if you want to come back.', 'Leave', async () => { await api('DELETE', '/web/chats/' + id); go('/chats'); })}, 'Leave')]),
-    log, chat.closed ? h('p.none', 'You can’t write to each other any more') : h('form.write', {onsubmit: ev => { ev.preventDefault(); say(); }}, text, h('button.round.send', {'aria-label': 'Send'}, line('send'))));
+      !chat.direct && [h('button.link', {onclick: () => dialog('In this group', h('ul.persons', chat.people.map(p => person(p))))}, plural(chat.people.length, 'person', 'people')), h('button.link', {onclick: () => ask('Leave ' + chat.name + '?', 'Somebody in the group has to add you again if you want to come back.', 'Leave', async () => { await api('DELETE', '/web/chats/' + id); go('/chats'); })}, 'Leave')], join),
+    there, log, chat.closed ? h('p.none', 'You can’t write to each other any more') : h('form.write', {onsubmit: ev => { ev.preventDefault(); say(); }}, text, h('button.round.send', {'aria-label': 'Send'}, line('send'))));
 }
 
 // ---------- notifications ----------

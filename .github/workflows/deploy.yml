@@ -66,6 +66,21 @@ jobs:
           gate=https://gw.fluxless.net:8443/readyz
           for _ in $(seq 6); do [ "$(status $gate)" = 200 ] && break; sleep 5; done
           echo "gateway: $(status $gate) $(curl -sS --max-time 10 -o /dev/null $gate 2>&1 | cut -c1-150)"
+          # Asks the port for calls what this machine's own address is.
+          python3 - <<'PY'
+          import os, socket
+          for kind in (socket.SOCK_DGRAM, socket.SOCK_STREAM):
+              try:
+                  s = socket.socket(socket.AF_INET, kind); s.settimeout(5); s.connect(('15.204.100.118', 8444))
+                  if kind == socket.SOCK_DGRAM:
+                      for _ in range(3):
+                          s.send(bytes.fromhex('000100002112a442') + os.urandom(12))
+                          try: ok = s.recv(200)[:2] == b'\x01\x01'; break
+                          except TimeoutError: ok = False
+                  else: ok = True
+              except OSError as e: ok = e
+              print('calls over', 'UDP:' if kind == socket.SOCK_DGRAM else 'TCP:', ok)
+          PY
           check 'metrics' 404 "$(status $site/metrics)"
           check 'admin without a token' 401 "$(status $site/admin/v1/users)"
           check 'account without a name' 400 "$(status -H 'Content-Type: application/json' -d '{}' $site/api/v1/auth/register)"

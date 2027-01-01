@@ -29,7 +29,7 @@ fi
 # Names that stand in for Meta's inside patched system apps: each has the length
 # of the one it replaces and sorts next to it.
 hosts='graph.oculus.com=gro.fluxless.net,graph.facebook.com=grafb.fluxless.net,meta.graph.meta.com=metagr.fluxless.net,realitylabs-graph.oculus.com=realitylabs-noc.fluxless.net,graph-fallback.oculus.com=graph-fallbk.fluxless.net,graph.facebook-hardware.com=graph-hardware.fluxless.net,rupload.facebook.com=rupload.fluxless.net'
-sed -i '/^META_PATCH_HOSTS=/d; /^META_PATCH_STRINGS=/d; /^META_PATCH_BUNDLES=/d; /^META_GATEWAY_/d' .env
+sed -i '/^META_PATCH_HOSTS=/d; /^META_PATCH_STRINGS=/d; /^META_PATCH_BUNDLES=/d; /^META_GATEWAY_/d; /^META_CALLS_/d' .env
 echo "META_PATCH_HOSTS=$hosts" >> .env
 # Metacam puts "rupload." and "facebook.com" together itself.
 # The chat's uploads come in chunks and also announce their length, which
@@ -41,6 +41,8 @@ echo 'META_PATCH_BUNDLES=com.meta.quest:gateway.facebook.com=gw.fluxless.net:844
 # Its live connection doesn't pass through Cloudflare, so this name points at
 # the machine itself. Ports below 1024 need an administrator.
 { echo 'META_GATEWAY_LISTEN=:8443'; echo 'META_GATEWAY_HOST=gw.fluxless.net'; } >> .env
+# Sound and pictures of calls go straight to the machine, over UDP or TCP.
+{ echo 'META_CALLS_LISTEN=:8444'; echo 'META_CALLS_IP=15.204.100.118'; } >> .env
 sed -i '/^META_CLOUDFLARE_TOKEN=/d' .env
 if [ -s "$new/cloudflare-token" ]; then
   key=$(tr -d '[:space:]' < "$new/cloudflare-token")

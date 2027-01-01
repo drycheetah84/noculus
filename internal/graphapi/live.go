@@ -7,6 +7,9 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+
+	"github.com/quest-private/meta-backend/internal/auth"
+	"github.com/quest-private/meta-backend/internal/store"
 )
 
 // ErrNotLive is for operations that can't run over and over.
@@ -57,3 +60,12 @@ type liveWriter struct {
 func (w *liveWriter) Header() http.Header         { return w.h }
 func (w *liveWriter) Write(b []byte) (int, error) { return w.b.Write(b) }
 func (w *liveWriter) WriteHeader(int)             {}
+
+// UserOf is whose token it is. A headset's own token stands for its owner.
+func (s *Service) UserOf(ctx context.Context, token string) (store.User, error) {
+	p := PrincipalFrom(s.withToken(ctx, token))
+	if p == nil || p.User == nil {
+		return store.User{}, auth.ErrUnauthorized
+	}
+	return *p.User, nil
+}

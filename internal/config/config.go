@@ -34,6 +34,9 @@ type Config struct {
 	PatchBundles      string
 	GatewayListen     string // a port of its own for the gateway, such as ":8443"
 	GatewayHost       string
+	CallsListen       string // the port for sound and pictures of calls, UDP and TCP, such as ":8444"
+	CallsIP           string // the address that others reach it at
+	CallsDictionary   string // opens what newer headsets compress, if the file is there
 	CloudflareToken   string // edits the DNS of GatewayHost, for its certificate
 }
 
@@ -62,6 +65,9 @@ func Load() (Config, error) {
 		GatewayListen:     os.Getenv("META_GATEWAY_LISTEN"),
 		GatewayHost:       os.Getenv("META_GATEWAY_HOST"),
 		CloudflareToken:   os.Getenv("META_CLOUDFLARE_TOKEN"),
+		CallsDictionary:   env("META_CALLS_DICTIONARY", filepath.Join(env("META_DATA_DIR", "./data"), "calls.dict")),
+		CallsListen:       os.Getenv("META_CALLS_LISTEN"),
+		CallsIP:           os.Getenv("META_CALLS_IP"),
 	}
 	if c.AdminToken == "" {
 		return c, errors.New("META_ADMIN_TOKEN is required")

@@ -5,6 +5,7 @@ A Go program with one SQLite file. It sits behind an HTTPS reverse proxy or tunn
 What you need besides a computer that is always on:
 
 - **A domain, with one short name for each of Meta's servers.** Each has to be exactly as long as the name it replaces. List them in `META_PATCH_HOSTS` as `old=new`, with commas; `deploy/remote.sh` shows the seven that we use. Some apps put a name together from parts, for which there is `META_PATCH_STRINGS`.
+- **A port for calls, open for UDP and TCP.** Set `META_CALLS_LISTEN` (`:8444`) and `META_CALLS_IP`, the address that others reach the machine at. Without them there are no calls. Sound and pictures pass through the server, so a call needs its upload bandwidth.
 - **A certificate that Meta's apps accept.** They only trust some authorities. Let's Encrypt works.
 - **A copy of the `pki` folder.** It signs every headset's certificate. If it's lost, every headset has to be installed again.
 

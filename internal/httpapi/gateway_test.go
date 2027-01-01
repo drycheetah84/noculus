@@ -25,8 +25,13 @@ type headset struct {
 
 func connect(t *testing.T, direct *httptest.Server, host, token string) (*headset, int) {
 	t.Helper()
+	return connectTo(t, direct, "/streamcontroller", host, token)
+}
+
+func connectTo(t *testing.T, direct *httptest.Server, path, host, token string) (*headset, int) {
+	t.Helper()
 	r, w := io.Pipe()
-	q, _ := http.NewRequest("POST", direct.URL+"/streamcontroller", r)
+	q, _ := http.NewRequest("POST", direct.URL+path, r)
 	q.Host = host
 	if token != "" {
 		q.Header.Set("Authorization", token) // the service leaves out the word before it

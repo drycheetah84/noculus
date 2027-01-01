@@ -131,7 +131,11 @@ func (s *Server) sitePeopleRoutes(mux *http.ServeMux) {
 	})
 	on("GET /web/chats/{id}", func(_ http.ResponseWriter, r *http.Request, u store.User) (any, error) {
 		after, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
-		return s.Graph.Chat(r.Context(), u, r.PathValue("id"), after)
+		o, err := s.Graph.Chat(r.Context(), u, r.PathValue("id"), after)
+		if err == nil {
+			o["in_call"], o["calls"] = s.callOf(r.Context(), r.PathValue("id")), s.calls.Load() != nil
+		}
+		return o, err
 	})
 	on("POST /web/chats/{id}", func(_ http.ResponseWriter, r *http.Request, u store.User) (any, error) {
 		var req struct{ Text string }
@@ -144,6 +148,8 @@ func (s *Server) sitePeopleRoutes(mux *http.ServeMux) {
 	on("DELETE /web/chats/{id}", func(_ http.ResponseWriter, r *http.Request, u store.User) (any, error) {
 		return nil, s.Graph.LeaveChat(r.Context(), u, r.PathValue("id"))
 	})
+
+	s.callRoutes(on)
 
 	// ----- reviews and testing -----
 	on("PUT /web/apps/{id}/review", func(_ http.ResponseWriter, r *http.Request, u store.User) (any, error) {

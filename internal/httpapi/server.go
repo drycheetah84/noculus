@@ -19,9 +19,11 @@ import (
 
 	"github.com/quest-private/meta-backend/internal/auth"
 	"github.com/quest-private/meta-backend/internal/blob"
+	"github.com/quest-private/meta-backend/internal/calls"
 	"github.com/quest-private/meta-backend/internal/config"
 	"github.com/quest-private/meta-backend/internal/graphapi"
 	"github.com/quest-private/meta-backend/internal/pki"
+	"github.com/quest-private/meta-backend/internal/rtcmsg"
 	"github.com/quest-private/meta-backend/internal/store"
 )
 
@@ -43,6 +45,11 @@ type Server struct {
 	bridges   bridges
 	chatNotes chatNotes
 	live      liveHub
+	calls     atomic.Pointer[calls.Server]
+	inCall    callsInUse
+	webCalls  webCalls
+	packer    *rtcmsg.Packer // through callPacker
+	packOnce  sync.Once
 
 	reqTotal     atomic.Uint64
 	inflight     atomic.Int64

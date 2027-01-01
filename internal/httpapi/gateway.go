@@ -46,7 +46,7 @@ func (s *Server) gatewayRoutes(mux *http.ServeMux) {
 }
 
 // One connection serves one purpose. Questions come to "streamcontroller", and
-// what sets up calls goes to "rpsignaling", which nothing answers yet.
+// what sets up calls goes to "rpsignaling", see headsetcalls.go.
 var serviceRE = regexp.MustCompile(`^(/ws)?/[a-z_]{3,40}$`)
 
 func (s *Server) handleGateway(w http.ResponseWriter, r *http.Request) {
@@ -124,15 +124,18 @@ type liveConn struct {
 	s      *Server
 	calls  bool // not for questions; its data has another form
 	token  string
+	ctx    context.Context
 	stop   context.CancelFunc
 	noted  func([]byte)
 	out    *http.ResponseController
 	w      io.Writer
 	sendMu sync.Mutex
+	gone   bool // nobody may use w any more; under sendMu
 	work   sync.WaitGroup
 
 	mu      sync.Mutex
 	streams map[uint16]*liveStream
+	inCalls map[string]*headsetCall // by the call's name
 }
 
 type liveStream struct {
@@ -171,10 +174,22 @@ func (s *Server) handleLive(w http.ResponseWriter, r *http.Request) {
 	defer s.live.leave(who)
 	ctx, stop := context.WithCancel(r.Context())
 	service := path.Base(r.URL.Path)
-	c := &liveConn{s: s, calls: service != "streamcontroller", token: token, stop: stop, w: w, out: http.NewResponseController(w), streams: map[uint16]*liveStream{}, noted: func([]byte) {}}
+	c := &liveConn{s: s, calls: service != "streamcontroller", token: token, ctx: ctx, stop: stop, w: w, out: http.NewResponseController(w), streams: map[uint16]*liveStream{}, noted: func([]byte) {}}
 	defer func() {
 		stop()
-		c.work.Wait() // nobody may use w after this
+		c.mu.Lock()
+		left := make([]*headsetCall, 0, len(c.inCalls))
+		for _, h := range c.inCalls {
+			left = append(left, h)
+		}
+		c.mu.Unlock()
+		for _, h := range left {
+			h.peer.Leave()
+		}
+		c.work.Wait()
+		c.sendMu.Lock()
+		c.gone = true
+		c.sendMu.Unlock()
 	}()
 	if ip := s.chatNotes.friend(s, r, nil); ip != "" {
 		c.noted = func(b []byte) { s.chatNotes.addFor(ip, r, token, b) }
@@ -212,6 +227,9 @@ func (c *liveConn) send(fs ...dgw.Frame) {
 	}
 	c.sendMu.Lock()
 	defer c.sendMu.Unlock()
+	if c.gone {
+		return
+	}
 	_ = c.out.SetWriteDeadline(time.Now().Add(liveSendTime))
 	_, err := c.w.Write(b)
 	if err == nil {
@@ -282,8 +300,7 @@ func (c *liveConn) open(ctx context.Context, f dgw.Frame) {
 
 func (c *liveConn) message(st *liveStream, body []byte) {
 	if c.calls {
-		c.s.Log.Info("live data for calls", "size", len(body))
-		c.noted(body)
+		c.callData(st.id, body)
 		return
 	}
 	m, err := dgw.Parse(body)

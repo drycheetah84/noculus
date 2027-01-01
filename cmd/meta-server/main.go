@@ -59,6 +59,7 @@ func run() error {
 	api := httpapi.New(cfg, st, ah, authority, bl, g, logger)
 	go api.RunJanitor(ctx)
 	go api.RunGateway(ctx)
+	go api.RunCalls(ctx)
 
 	srv := &http.Server{
 		Addr:              cfg.ListenAddr,

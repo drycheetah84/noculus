@@ -92,7 +92,7 @@ When we add another address, headsets have to be installed again to use it. Down
 
 ## Experimental: `-presence`
 
-`noculus-patcher -presence -out OTHER-FOLDER flash` also changes the system bundle behind online status, parties and calls, so that it asks Noculus. The server answers its live questions (who is online, parties, groups), but **this has not been confirmed on a headset yet, and calls don't work yet**. If you flashed it before 2027, flash it again: the older one didn't sign in. The bundle is signed with a new key, and if Android refuses it, the headset may not start until you flash other images from the bootloader. Only use it if you know how to do that, and keep the folder of the images that work.
+`noculus-patcher -presence -out OTHER-FOLDER flash` also changes the system bundle behind online status, parties and calls, so that it asks Noculus. The server answers its live questions (who is online, parties, groups) and calls, but **none of this has been confirmed on a headset yet**. If you flashed it before 2027, flash it again: the older one didn't sign in. The bundle is signed with a new key, and if Android refuses it, the headset may not start until you flash other images from the bootloader. Only use it if you know how to do that, and keep the folder of the images that work.
 
 ## Let somebody help you
 
