@@ -96,8 +96,12 @@ The Go module is still called `meta-backend`, the name this started with.
 
 The tests need nothing installed. Each makes its own database file.
 
-To copy the database while the server runs, use `sqlite3 data/noculus.db ".backup copy.db"`: the newest changes can still be in `noculus.db-wal`.
+The server copies its database to `data/backups` once a day and keeps the last seven. They are on the same disk, so also copy them, `pki` and `data/blobstore` somewhere else now and then.
 
 ## Protocol extraction provenance
 
 Everything here was derived offline from the Quest 3 OTA (firmware 53145330037100520): JADX decompilation of the system apps, their `*_client_persist_ids.json` assets, and the Hermes bytecode of the React Native bundles. No Meta code or assets are included.
+
+## License
+
+[GNU Affero General Public License 3](LICENSE). You may use, change and share it. If you run a changed version for others, let them have its source too.

@@ -2,7 +2,7 @@
 import {h, api, me, go, reload, toast, act, form, day, ago, size, icon, empty, field, check, dialog, ask, side} from './core.js';
 import {appRows} from './dev.js';
 
-const parts = {'': ['Apps', apps], review: ['Review queue', queue], accounts: ['Accounts', accounts], reports: ['Reports', reports], updates: ['System updates', updates], status: ['Unanswered requests', unknown]};
+const parts = {'': ['Apps', apps], review: ['Review queue', queue], accounts: ['Accounts', accounts], reports: ['Reports', reports], updates: ['System updates', updates], status: ['Unanswered requests', unknown], log: ['Server log', log]};
 
 export async function managePage(part = '') {
   if (!me.user.is_admin) return becomeAdmin();
@@ -41,7 +41,8 @@ async function accounts() {
   const edit = u => {
     const at = '/web/admin/users/' + u.id, set = (c, said) => act(async () => { await api('PATCH', at, c); d.close(); toast(said); await reload(); }), [l, pw] = field('New password', {required: true, minLength: 8, autocomplete: 'off'});
     const d = dialog(u.name, h('p.second', u.email), h('div.row', h('button.btn.quiet', {onclick: set({admin: !u.admin}, u.admin ? 'No longer an admin' : u.name + ' is an admin now')}, u.admin ? 'Take admin away' : 'Make admin'), h('button.btn.quiet', {onclick: set({disabled: !u.disabled}, u.disabled ? 'Unlocked' : 'Locked. They’re signed out everywhere.')}, u.disabled ? 'Unlock account' : 'Lock account')),
-      form(async () => { await api('PATCH', at, {password: pw.value}); d.close(); toast('Password set. They’re signed out everywhere.'); }, 'Set password', l));
+      form(async () => { await api('PATCH', at, {password: pw.value}); d.close(); toast('Password set. They’re signed out everywhere.'); }, 'Set password', l),
+      h('div', h('p.second', 'Or send them a link to choose one themselves. It works once, for a day.'), h('button.btn.quiet', {onclick: act(async () => { const {url} = await api('POST', at + '/reset'); d.close(); const i = h('input', {readOnly: true, 'aria-label': 'Link'}); i.value = url; i.onfocus = () => i.select(); dialog('Link for ' + u.name, h('p.second', 'Only give it to them: whoever opens it gets into the account'), i, h('div', h('button.btn', {onclick: act(async () => { await navigator.clipboard.writeText(url); toast('Copied'); })}, 'Copy'))); })}, 'Make a link')));
   };
   return [h('div.title', h('h2', 'Accounts'), h('button.btn.quiet', {onclick: add}, 'New account')), h('ul.lines', l.map(u => h('li', h('div', h('b', u.name), h('p.second', '@' + u.username + ' • since ' + day(u.joined))), h('div.row', u.disabled && h('span.bad', 'Locked'), u.admin && h('span.second', 'Admin'), u.you ? h('span.second', 'You') : h('button.link', {onclick: () => edit(u)}, 'Change')))))];
 }
@@ -68,4 +69,13 @@ async function unknown() {
   for (const o of l) { const k = o.operation_name || o.doc_id; by.set(k, {name: k, n: (by.get(k)?.n || 0) + 1, at: by.get(k)?.at || o.occurred_at, app: o.app_hint}); }
   if (!by.size) return empty('Everything was answered', 'If a headset asks for something this server doesn’t know, it shows up here');
   return [h('div.title', h('div', h('h2', 'Unanswered requests'), h('p.second', 'What headsets asked for and this server doesn’t know yet')), h('button.btn.small.quiet', {onclick: act(async () => { await api('DELETE', '/web/admin/unknown'); toast('Cleared. New ones show up here.'); await reload(); })}, 'Clear')), h('ul.lines', [...by.values()].map(o => h('li', h('div', h('b.mono', o.name), o.app && h('p.second', o.app)), h('span.second', o.n + ' times, last ' + ago(o.at).toLowerCase()))))];
+}
+
+async function log() {
+  const {lines} = await api('GET', '/web/admin/log');
+  if (!lines.length) return empty('Nothing yet', 'Anything out of the ordinary shows up here');
+  const [l, bad] = check('Only problems', true), list = h('ul.lines.journal');
+  const draw = () => { const some = lines.filter(x => !bad.checked || x.level !== 'INFO'); list.replaceChildren(...some.length ? some.map(x => h('li', h('div', h('b' + (x.level === 'ERROR' ? '.bad' : ''), x.text), h('p.second.mono', Object.entries(x.data || {}).map(([k, v]) => k + ': ' + v).join('  '))), h('span.second', ago(x.at)))) : [h('li', 'No problems since the server started')]); };
+  bad.onchange = draw; draw();
+  return [h('div', h('h2', 'Server log'), h('p.second', 'The newest lines since the server started. Ordinary requests are left out.')), l, list];
 }

@@ -38,6 +38,7 @@ type Service struct {
 	implOps    atomic.Uint64
 	fallbackOps atomic.Uint64
 	totalOps   atomic.Uint64
+	sent       pace
 }
 
 type principalKey struct{}

@@ -154,6 +154,9 @@ func (s *Service) send(ctx context.Context, g store.Group, from, body, sticker s
 
 // sendOnce tells a message from its repetition by the id that the client gave it.
 func (s *Service) sendOnce(ctx context.Context, g store.Group, from, body, sticker, client string) (int64, error) {
+	if !s.sent.allow(from, time.Now()) {
+		return 0, UserError("You're writing too fast. Wait a moment.")
+	}
 	id, added, err := s.Store.AddMessageOnce(ctx, g.ID, from, body, sticker, client)
 	if err != nil || !added {
 		return id, err

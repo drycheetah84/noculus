@@ -34,7 +34,7 @@ const (
 )
 
 func (s *Server) siteRoutes(mux *http.ServeMux) {
-	for _, p := range []string{"/{$}", "/store/{id}", "/library", "/headsets", "/signin", "/people", "/people/{name}", "/chats", "/chats/{id}", "/photos", "/notifications", "/settings", "/images",
+	for _, p := range []string{"/{$}", "/store/{id}", "/library", "/headsets", "/signin", "/people", "/people/{name}", "/chats", "/chats/{id}", "/photos", "/notifications", "/settings", "/images", "/rules", "/reset",
 		"/developer", "/developer/{id}", "/developer/{id}/{part}", "/manage", "/manage/{part}"} {
 		mux.HandleFunc("GET "+p, s.handleSitePage)
 	}

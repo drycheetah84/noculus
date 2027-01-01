@@ -310,3 +310,9 @@ func (d *DB) Watch(ctx context.Context, pause time.Duration, changed func()) err
 		}
 	}
 }
+
+// Backup writes a copy of the database into a new file, while it is in use.
+func (d *DB) Backup(ctx context.Context, path string) error {
+	_, err := d.db.ExecContext(ctx, `VACUUM INTO ?`, path)
+	return err
+}

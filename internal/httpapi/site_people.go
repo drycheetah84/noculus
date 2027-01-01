@@ -150,6 +150,7 @@ func (s *Server) sitePeopleRoutes(mux *http.ServeMux) {
 	})
 
 	s.callRoutes(on)
+	s.accountRoutes(mux, on)
 
 	// ----- reviews and testing -----
 	on("PUT /web/apps/{id}/review", func(_ http.ResponseWriter, r *http.Request, u store.User) (any, error) {

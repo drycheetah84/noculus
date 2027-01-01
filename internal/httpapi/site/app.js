@@ -38,7 +38,7 @@ function drawNav(keep) {
   $('foot').replaceChildren(h('div', h('a.brand', {href: '/'}, 'Noculus'), h('p', 'A private server for Quest headsets. Not run by or connected to Meta.')),
     col('Store', h('a', {href: '/'}, 'Home'), cats().map(c => h('a', {href: tabUrl(c)}, label(c)))),
     col('Your account', me.user ? [h('a', {href: '/library'}, 'Library'), h('a', {href: '/headsets'}, 'Headsets'), h('a', {href: '/settings'}, 'Settings')] : [], h('a', {href: '/device'}, 'Enter a headset code'), me.user ? out() : signInLink()),
-    col('Build', h('a', {href: '/developer'}, 'Developer portal'), h('a', {href: '/images'}, 'System images'), me.user?.is_admin ? h('a', {href: '/manage'}, 'Run the server') : []));
+    col('Build', h('a', {href: '/developer'}, 'Developer portal'), h('a', {href: '/images'}, 'System images'), h('a', {href: '/rules'}, 'Rules and privacy'), me.user?.is_admin ? h('a', {href: '/manage'}, 'Run the server') : []));
 }
 // What waits for the reader, asked again now and then.
 async function hear() {
@@ -73,7 +73,7 @@ function drawTabs(cat, on) {
 const signIn = () => go('/signin?next=' + encodeURIComponent(location.pathname), true);
 
 const routes = [
-  [/^\/$/, 'Store', store], [/^\/store\/([^/]+)$/, 'App', appPage], [/^\/signin$/, 'Sign in', signInPage],
+  [/^\/$/, 'Store', store], [/^\/store\/([^/]+)$/, 'App', appPage], [/^\/signin$/, 'Sign in', signInPage], [/^\/rules$/, 'Rules and privacy', rulesPage], [/^\/reset$/, 'New password', resetPage],
   [/^\/images$/, 'System images', imagesPage],
   [/^\/library$/, 'Library', library, true], [/^\/headsets$/, 'Headsets', headsets, true],
   [/^\/people$/, 'People', peoplePage, true], [/^\/people\/([^/]+)$/, 'People', personPage, true],
@@ -242,6 +242,24 @@ function signInPage() {
   }
   draw(false);
   return box;
+}
+
+function resetPage() {
+  const [l, pw] = field('New password', {type: 'password', required: true, minLength: 8, autocomplete: 'new-password'}), code = location.hash.slice(1);
+  if (!code) return empty('This link isn’t complete', 'Open it exactly as you got it, or ask for a new one', h('a.btn', {href: '/signin'}, 'Sign in'));
+  return h('div.stack.narrow.signin', h('h1', 'Choose a new password'), h('p.second', 'This signs you out everywhere, headsets too'), form(async () => { await api('POST', '/web/reset', {code, password: pw.value}); toast('Password changed. Sign in with it.'); go('/signin', true); }, 'Save', l));
+}
+
+function rulesPage() {
+  const part = (title, ...what) => h('section.stack', h('h2', title), what.map(w => Array.isArray(w) ? h('ul.points', w.map(x => h('li', x))) : h('p', w))), contact = () => h('a.link', {href: 'https://github.com/drycheetah84/noculus/issues', rel: 'noopener'}, 'the project’s page on GitHub');
+  return h('div.sections.page.rules', h('h1', 'Rules and privacy'),
+    part('What this is', 'Noculus is a hobby project that lets Quest headsets work without Meta’s servers. Meta didn’t make it, doesn’t approve it and has nothing to do with it. It comes without any guarantee: it can lose data, break or stop.'),
+    part('Rules', ['You have to be at least 13 years old.', 'Be decent. No harassment, threats, hate, sexual content or anything illegal.', 'Only upload apps and files that you may share. No pirated games and no copies of Meta’s software.', 'Don’t try to get into other people’s accounts or to slow the server down.'], 'Whoever breaks these can lose their account and what they uploaded.'),
+    part('What the server keeps', ['Your e-mail address, username, name, profile, and your password in a form that can’t be read back.', 'Messages, photos, backups and apps that you send or save. They are not end-to-end encrypted, so whoever runs the server could read them.', 'Your headset’s model and serial number, when it was last seen, and what you chose to install.', 'Who you follow and block, parties, achievements and scores.', 'A technical log with the time and kind of requests, to find problems.']),
+    part('Calls', 'Sound and pictures pass through the server and aren’t recorded. They are encrypted on the way to and from it.'),
+    part('Who gets it', 'Nobody. There are no ads and no trackers, and nothing is sold. Other people see what your privacy settings let them see. The website’s traffic passes through Cloudflare. Some parts of the headset’s own system still talk to Meta.'),
+    h('section.stack', h('h2', 'Deleting it'), h('p', 'You can delete your account yourself in the ', h('a.link', {href: '/settings'}, 'settings'), '. That removes everything above right away. Daily backups keep a copy for up to a week.')),
+    h('section.stack', h('h2', 'Something here is yours?'), h('p', 'If something on this server belongs to you and shouldn’t be here, say so on ', contact(), ', with a link to it. It gets taken down. To report a person, use the button on their profile.')));
 }
 
 async function library() {

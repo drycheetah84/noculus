@@ -34,7 +34,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: cfg.LogLevel}))
+	logger := slog.New(httpapi.NewLastLog(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: cfg.LogLevel})))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -60,6 +60,7 @@ func run() error {
 	go api.RunJanitor(ctx)
 	go api.RunGateway(ctx)
 	go api.RunCalls(ctx)
+	go api.RunBackups(ctx)
 
 	srv := &http.Server{
 		Addr:              cfg.ListenAddr,

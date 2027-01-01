@@ -239,6 +239,10 @@ func (x *chatSync) say(key string, in taskPayload) (string, error) {
 		return "", x.err
 	}
 	_, err = x.s.sendOnce(x.ctx, g, x.viewer.ID, clip(in.Text, 5000), sticker, in.OTID.String())
+	var tooFast UserError
+	if errors.As(err, &tooFast) {
+		return "", nil
+	}
 	return g.ID, err
 }
 
